@@ -35,3 +35,16 @@ Thumbs.db
 tomo.db
 *.egg-info/
 .pytest_cache/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+
+# Flet build
+build/
+
+# Banco de dados local e temporários
+tomo.db
+*.db

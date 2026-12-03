@@ -10,6 +10,20 @@ from typing import Iterator
 from tomo.models.medication import DoseConfirmation, Medication
 from tomo.models.user import User
 
+import os
+
+def resolve_db_path(filename: str = "tomo.db") -> Path:
+    """Em build de produção (Android/desktop empacotado), o Flet define
+    FLET_APP_STORAGE_DATA apontando pro diretório gravável do app.
+    Em dev, cai no cwd."""
+    storage = os.getenv("FLET_APP_STORAGE_DATA")
+    if storage:
+        base = Path(storage)
+        base.mkdir(parents=True, exist_ok=True)
+        return base / filename
+    return Path(filename)
+
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS user (

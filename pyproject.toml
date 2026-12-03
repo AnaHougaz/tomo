@@ -1,6 +1,6 @@
 [project]
 name = "tomo"
-version = "0.1.0"
+version = "0.2.0"
 description = "Tomô? — Lembretes de medicamentos com carinho"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -8,7 +8,8 @@ license = { text = "MIT" }
 authors = [{ name = "Seu Nome", email = "seu@email.com" }]
 keywords = ["saúde", "medicamentos", "lembretes", "acessibilidade"]
 dependencies = [
-    "flet>=0.24.0",
+    "flet>=1.1.4",
+    "flet-notifications>=0.1.0",
 ]
 
 [project.optional-dependencies]
@@ -31,3 +32,23 @@ where = ["src"]
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+
+# ---------------------------------------------------------------- Flet
+[tool.flet]
+product = "Tomô?"
+company = "Tomô"
+copyright = "Copyright © 2026 Tomô?"
+org = "com.tomo"
+
+[tool.flet.app]
+path = "src/tomo"
+module = "main"
+
+[tool.flet.android]
+package = "com.tomo.app"
+
+[tool.flet.android.permission]
+"android.permission.POST_NOTIFICATIONS" = true
+"android.permission.SCHEDULE_EXACT_ALARM" = true
+"android.permission.RECEIVE_BOOT_COMPLETED" = true
+"android.permission.VIBRATE" = true

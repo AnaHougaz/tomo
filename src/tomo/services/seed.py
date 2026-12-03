@@ -1,4 +1,8 @@
-"""Dados de exemplo para desenvolvimento (Ana + 3 remédios + 3 semanas de histórico)."""
+"""Sem dados de exemplo por padrão.
+
+Se quiser rodar em modo demo, defina a env var TOMO_DEMO=1 antes de abrir o app
+(os dados são criados só se o banco estiver vazio).
+"""
 from __future__ import annotations
 
 import random
@@ -10,16 +14,14 @@ from tomo.models.user import User
 from tomo.services.database import Database
 from tomo.services.schedule import doses_for_date
 
-DEMO_HISTORY_DAYS = 24      # 0 desliga o histórico de mentirinha
+DEMO_HISTORY_DAYS = 24
 
 
-def seed_if_empty(db: Database) -> User:
-    user = db.get_user()
-    if user is not None:
-        return user
-
+def seed_demo_data(db: Database) -> User:
+    """Só para desenvolvimento — cria usuária 'Ana' + 3 remédios + histórico."""
     created = datetime.now() - timedelta(days=DEMO_HISTORY_DAYS)
-    user = db.create_user(User(name="Ana", avatar_path="/images/avatars/avatar_1.svg",
+    user = db.create_user(User(name="Ana",
+                               avatar_path="/images/avatars/avatar_1.svg",
                                created_at=created))
     meds = [
         Medication(user_id=user.id, name="Losartana", dosage="50mg",
@@ -32,18 +34,15 @@ def seed_if_empty(db: Database) -> User:
     for m in meds:
         db.create_medication(m)
 
-    # histórico de mentirinha só pra ver o calendário colorido
     today = date.today()
-    now = datetime.now()
     for back in range(DEMO_HISTORY_DAYS, 0, -1):
         day = today - timedelta(days=back)
         rng = random.Random(day.toordinal())
         for med, sched in doses_for_date(meds, day):
             roll = rng.random()
             if roll < 0.78:
-                db.confirm_dose(med.id, sched, sched + timedelta(minutes=rng.randint(1, 25)))
+                db.confirm_dose(med.id, sched,
+                                sched + timedelta(minutes=rng.randint(1, 25)))
             elif roll < 0.88:
                 db.skip_dose(med.id, sched, sched + timedelta(minutes=30))
-    # hoje: doses que já passaram do horário ficam pendentes (pra tela inicial ter o que perguntar)
-    _ = now
     return user
