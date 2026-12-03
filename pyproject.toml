@@ -52,3 +52,6 @@ package = "com.tomo.app"
 "android.permission.SCHEDULE_EXACT_ALARM" = true
 "android.permission.RECEIVE_BOOT_COMPLETED" = true
 "android.permission.VIBRATE" = true
+
+[tool.flet.android.permission]
+"android.permission.SCHEDULE_EXACT_ALARM" = true

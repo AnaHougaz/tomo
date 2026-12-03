@@ -60,3 +60,7 @@ build/
 __pycache__/
 *.pyc
 .venv/
+*.db
+*.db.bak
+*.bak
+.flet/

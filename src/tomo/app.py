@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
-from zoneinfo import ZoneInfo
 
 import flet as ft
 import flet_notifications as ftn
@@ -34,7 +33,6 @@ FRASES = [
 ACERTOS = ["Boa, {n}! Anotado!", "Isso aí, {n}!", "Show! Mais uma de boa.", "Arrasou, {n}!", "Fechou! Tá no jeito."]
 NAO_TOMOU = ["Tudo bem, {n}. Anotei aqui.", "Sem stress! Anotado."]
 
-TZ = ZoneInfo("America/Sao_Paulo")
 NOTIF_TITLE = "Tomô? 💊"
 
 
@@ -111,8 +109,6 @@ class TomoApp:
 
         page.add(fundo)
 
-        if not page.web and self.notifications not in page.overlay:
-            page.overlay.append(self.notifications)
         if self.user:
             page.run_task(self._iniciar_notificacoes)
 
@@ -121,43 +117,46 @@ class TomoApp:
         if self.page.web or not self.user or not self.user.notifications_enabled:
             return
         try:
-            ok = await self.notifications.request_permissions()
-            if not ok: return
-            exato = True
-            try:
-                exato = await self.notifications.can_schedule_exact_alarms()
-            except Exception:
-                exato = False
-            modo = (ftn.AndroidScheduleMode.EXACT_ALLOW_WHILE_IDLE if exato else ftn.AndroidScheduleMode.INEXACT_ALLOW_WHILE_IDLE)
-            await self._reagendar_todas(modo)
+            if not await self.notifications.request_permissions():
+                return
+            await self.notifications.create_channel(ftn.NotificationChannel(
+                id="tomo_alertas", name="Lembretes de Remédio",
+                importance=ftn.AndroidImportance.HIGH))
+            if not await self.notifications.can_schedule_exact_alarms():
+                await self.notifications.request_exact_alarm_permission()
+            for med in self.db.list_medications(self.user.id, only_active=True):
+                await self._agendar_medicamento(med)
         except Exception as e:
-            print(f"[notificações] erro ao iniciar: {e}")
+            print(f"[notificações] erro ao iniciar: {e!r}")
 
-    async def _reagendar_todas(self, schedule_mode) -> None:
-        if not self.user or not self.user.notifications_enabled: return
-        for med in self.db.list_medications(self.user.id, only_active=True):
-            await self._agendar_medicamento(med, schedule_mode)
+    async def _modo_agendamento(self):
+        if await self.notifications.can_schedule_exact_alarms():
+            return ftn.AndroidScheduleMode.EXACT_ALLOW_WHILE_IDLE
+        return ftn.AndroidScheduleMode.INEXACT_ALLOW_WHILE_IDLE
 
-    async def _agendar_medicamento(self, med: Medication, schedule_mode=None) -> None:
-        if self.page.web or not med.notifications_enabled: return
-        if schedule_mode is None:
-            schedule_mode = ftn.AndroidScheduleMode.INEXACT_ALLOW_WHILE_IDLE
+    def _opcoes_notificacao(self):
+        return ftn.NotificationOptions(
+            android=ftn.AndroidOptions(channel="tomo_alertas"))
 
-        now = datetime.now(TZ)
-        doses = doses_for_date([med], now.date()) + doses_for_date([med], now.date() + timedelta(days=1)) + doses_for_date([med], now.date() + timedelta(days=2))
-        future_doses = [(m, d) for m, d in doses if d > now][:10]
-
-        for idx, (m, when) in enumerate(future_doses):
-            notif_id = med.id * 1000 + idx
-            try:
-                channel = ftn.AndroidNotificationChannel(id="tomo_alertas", name="Lembretes de Remédio", importance=ftn.AndroidNotificationImportance.HIGH, sound=med.sound)
+    async def _agendar_medicamento(self, med: Medication) -> None:
+        if (self.page.web or not self.user.notifications_enabled
+                or not med.active or not med.notifications_enabled):
+            return
+        try:
+            now = datetime.now()  # sem fuso = horário do aparelho
+            doses = [d for i in range(3)
+                     for d in doses_for_date([med], now.date() + timedelta(days=i))]
+            futuras = [quando for _, quando in doses if quando > now][:10]
+            modo = await self._modo_agendamento()
+            for idx, quando in enumerate(futuras):
                 await self.notifications.schedule(
-                    id=notif_id, when=when, title=NOTIF_TITLE,
-                    body=f"Tá na hora do seu {med.name}" + (f" ({med.dosage})" if med.dosage else "") + ".",
-                    payload=f"med:{med.id}", schedule_mode=schedule_mode, channel=channel,
-                )
-            except Exception as e:
-                print(f"[notificações] erro {med.name}: {e}")
+                    id=med.id * 1000 + idx, when=quando, title=NOTIF_TITLE,
+                    body=f"Tá na hora do seu {med.name}"
+                         + (f" ({med.dosage})" if med.dosage else "") + ".",
+                    payload=f"med:{med.id}", schedule_mode=modo,
+                    options=self._opcoes_notificacao())
+        except Exception as e:
+            print(f"[notificações] erro {med.name}: {e!r}")
 
     async def _cancelar_todas_notificacoes(self) -> None:
         try: await self.notifications.cancel_all()
@@ -165,7 +164,7 @@ class TomoApp:
 
     async def _cancelar_notificacoes_medicamento(self, med: Medication) -> None:
         if self.page.web: return
-        for idx in range(10):
+        for idx in [*range(10), 999]:  # 999 = lembrete adiado
             try: await self.notifications.cancel(med.id * 1000 + idx)
             except Exception: pass
 
@@ -312,13 +311,15 @@ class TomoApp:
             try:
                 await self.notifications.schedule(
                     id=med.id * 1000 + 999,
-                    when=datetime.now(TZ) + timedelta(minutes=5),
+                    when=timedelta(minutes=5),
                     title=NOTIF_TITLE,
                     body=f"Tá na hora do seu {med.name} (adiado)",
                     payload=f"med:{med.id}",
-                    schedule_mode=ftn.AndroidScheduleMode.EXACT_ALLOW_WHILE_IDLE,
+                    schedule_mode=await self._modo_agendamento(),
+                    options=self._opcoes_notificacao(),
                 )
-            except Exception: pass
+            except Exception as e:
+                print(f"[notificações] erro ao adiar: {e!r}")
         self.page.run_task(_agendar_adiado)
         after()
 
@@ -505,6 +506,10 @@ class TomoApp:
         med.active = not med.active
         self.db.update_medication(med)
         snack(self.page, f"{med.name} {'retomado' if med.active else 'pausado'}!", T.VERDE if med.active else T.VERMELHO)
+        async def _sincronizar():
+            await self._cancelar_notificacoes_medicamento(med)
+            await self._agendar_medicamento(med)  # ignora se estiver pausado
+        self.page.run_task(_sincronizar)
         self._show_medications()
 
     def _show_new_medication(self) -> None:
