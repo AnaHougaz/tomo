@@ -27,3 +27,7 @@ Thumbs.db
 # Segredos
 .env
 *.key
+
+# Banco local de desenvolvimento
+*.db
+*.db-journal
