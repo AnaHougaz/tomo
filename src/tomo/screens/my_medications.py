@@ -8,6 +8,17 @@ from tomo import theme as T
 from tomo.components.ui import big_button, card, med_icon, mascot, txt, border
 from tomo.models.medication import Medication
 
+DIAS = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"]  # 0 = segunda
+
+
+def texto_dias(valor: str) -> str:
+    fixos = {"all": "Todo dia", "weekdays": "Dias úteis",
+             "weekends": "Fim de semana", "none": "Só um dia"}
+    if valor in fixos:
+        return fixos[valor]
+    return ", ".join(DIAS[int(d)] for d in valor.split(",") if d.isdigit() and int(d) < 7)
+
+
 class MyMedicationsScreen:
     def __init__(self, meds: list[Medication], filtro_ativo: bool,
                  on_new: Callable[[], None],
@@ -64,7 +75,8 @@ class MyMedicationsScreen:
                             ft.Column([
                                 txt(med.name, 16, T.INK, bold=True),
                                 txt(f"{med.dosage or '—'}", 12, T.CINZA),
-                                ft.Row([ft.Icon(ft.Icons.ACCESS_TIME, size=14, color=T.INK), txt(med.time_str, 12, T.INK, bold=True)], spacing=4)
+                                ft.Row([ft.Icon(ft.Icons.ACCESS_TIME, size=14, color=T.INK), txt(med.time_str, 12, T.INK, bold=True)], spacing=4),
+                                ft.Row([ft.Icon(ft.Icons.CALENDAR_TODAY, size=14, color=T.INK), txt(texto_dias(med.repeat_days), 12, T.INK, bold=True, expand=True)], spacing=4)
                             ], spacing=2, expand=True),
                             ft.Switch(value=med.active, active_color=T.VERDE, on_change=lambda e, m=med: self.on_toggle(m)),
                             ft.IconButton(ft.Icons.CHEVRON_RIGHT, icon_color=T.INK, on_click=lambda e, m=med: self.on_edit(m))

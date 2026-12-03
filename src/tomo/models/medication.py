@@ -17,6 +17,7 @@ class Medication:
     color: str = "#A5D6A7"
     icon: str = "capsula"
     active: bool = True
+    notifications_enabled: bool = True
     created_at: datetime = field(default_factory=datetime.now)
 
     @property

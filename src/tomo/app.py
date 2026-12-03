@@ -144,7 +144,7 @@ class TomoApp:
             return
         try:
             now = datetime.now()  # sem fuso = horário do aparelho
-            doses = [d for i in range(3)
+            doses = [d for i in range(15)
                      for d in doses_for_date([med], now.date() + timedelta(days=i))]
             futuras = [quando for _, quando in doses if quando > now][:10]
             modo = await self._modo_agendamento()

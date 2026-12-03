@@ -13,19 +13,25 @@ from tomo.models.medication import Medication
 ICONES = ["capsula", "redondo", "gotas", "sol", "lua", "xarope", "coracao", "folha"]
 CORES = [T.VERDE, T.VERDE_CLARO, T.AMARELO, T.VERMELHO]
 
-REPEAT_OPTIONS = [
-    ft.dropdown.Option("all", "Todo dia"),
-    ft.dropdown.Option("weekdays", "Dias úteis (seg-sex)"),
-    ft.dropdown.Option("weekends", "Fim de semana (sáb-dom)"),
-    ft.dropdown.Option("0", "Toda segunda-feira"),
-    ft.dropdown.Option("1", "Toda terça-feira"),
-    ft.dropdown.Option("2", "Toda quarta-feira"),
-    ft.dropdown.Option("3", "Toda quinta-feira"),
-    ft.dropdown.Option("4", "Toda sexta-feira"),
-    ft.dropdown.Option("5", "Todo sábado"),
-    ft.dropdown.Option("6", "Todo domingo"),
-    ft.dropdown.Option("none", "Nunca (só hoje)"),
-]
+DIAS = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"]  # 0 = segunda
+ATALHOS = [("Todo dia", set(range(7))), ("Dias úteis", set(range(5))),
+           ("Fim de semana", {5, 6}), ("Só hoje", set())]
+
+
+def ler_dias(valor: str) -> set[int]:
+    fixos = {"all": set(range(7)), "weekdays": set(range(5)), "weekends": {5, 6}, "none": set()}
+    if valor in fixos:
+        return set(fixos[valor])
+    return {int(d) for d in valor.split(",") if d.isdigit()}
+
+
+def salvar_dias(dias: set[int]) -> str:
+    for nome, grupo in (("all", set(range(7))), ("weekdays", set(range(5))),
+                        ("weekends", {5, 6}), ("none", set())):
+        if dias == grupo:
+            return nome
+    return ",".join(str(d) for d in sorted(dias))
+
 
 class NewMedicationScreen:
     def __init__(self, page: ft.Page, user_id: int,
@@ -49,7 +55,7 @@ class NewMedicationScreen:
                 h_val, m_val = medication.time_str.split(":")
             except ValueError: pass
                 
-        repeat_val = medication.repeat_days if medication else "all"
+        self._dias = ler_dias(medication.repeat_days if medication else "all")
         self._icon = medication.icon if medication else ICONES[0]
         self._color = medication.color if medication else CORES[0]
         
@@ -63,13 +69,15 @@ class NewMedicationScreen:
         self.hour_dd = ft.Dropdown(options=[ft.dropdown.Option(f"{i:02d}") for i in range(24)], value=h_val, bgcolor=T.BRANCO, border=borda_style, width=90)
         self.min_dd = ft.Dropdown(options=[ft.dropdown.Option(f"{i:02d}") for i in range(0, 60, 5)], value=m_val, bgcolor=T.BRANCO, border=borda_style, width=90)
 
-        self.repeat_dd = ft.Dropdown(options=REPEAT_OPTIONS, value=repeat_val, bgcolor=T.BRANCO, border=borda_style)
+        self._dias_row = ft.Row(wrap=True, spacing=6, run_spacing=6, alignment=ft.MainAxisAlignment.CENTER)
+        self._atalhos_row = ft.Row(wrap=True, spacing=6, run_spacing=6, alignment=ft.MainAxisAlignment.CENTER)
         
         self._icon_row = ft.Row(wrap=True, spacing=8, run_spacing=8, alignment=ft.MainAxisAlignment.CENTER)
         self._color_row = ft.Row(wrap=True, spacing=8, run_spacing=8, alignment=ft.MainAxisAlignment.CENTER)
 
     def build(self) -> ft.Control:
         self._render_pickers()
+        self._render_dias()
         titulo = "Editar Remédio" if self.medication else "Novo Remédio"
         
         # Frasco centralizado
@@ -87,7 +95,10 @@ class NewMedicationScreen:
                 self.nome,
                 self.dosagem,
                 txt("Horários", 12, T.INK, bold=True),
-                ft.Row([self.hour_dd, txt(":", 20, bold=True), self.min_dd, self.repeat_dd], spacing=10),
+                ft.Row([self.hour_dd, txt(":", 20, bold=True), self.min_dd], spacing=10),
+                txt("Repetir em", 12, T.INK, bold=True),
+                self._dias_row,
+                self._atalhos_row,
                 txt("Ícone e cor", 12, T.INK, bold=True),
                 self._icon_row,
                 self._color_row,
@@ -116,6 +127,29 @@ class NewMedicationScreen:
                 on_click=lambda e, col=c: self._set_color(col),
             ) for c in CORES
         ]
+
+    def _botao(self, rotulo: str, marcado: bool, acao) -> ft.Control:
+        return ft.Container(
+            content=txt(rotulo, 12, T.BRANCO if marcado else T.INK, bold=True),
+            bgcolor=T.VERDE if marcado else T.BRANCO, border=border(2, T.INK),
+            border_radius=18, padding=ft.Padding(12, 8, 12, 8), on_click=acao,
+        )
+
+    def _render_dias(self) -> None:
+        self._dias_row.controls = [
+            self._botao(nome, i in self._dias, lambda e, d=i: self._set_dias(self._dias ^ {d}))
+            for i, nome in enumerate(DIAS)
+        ]
+        self._atalhos_row.controls = [
+            self._botao(nome, self._dias == grupo, lambda e, g=grupo: self._set_dias(set(g)))
+            for nome, grupo in ATALHOS
+        ]
+
+    def _set_dias(self, dias: set[int]) -> None:
+        self._dias = dias
+        self._render_dias()
+        self._dias_row.update()
+        self._atalhos_row.update()
 
     def _set_icon(self, key: str) -> None:
         self._icon = key
@@ -147,9 +181,12 @@ class NewMedicationScreen:
             name=nome,
             dosage=(self.dosagem.value or "").strip() or None,
             time_str=time_str,
-            repeat_days=self.repeat_dd.value,
+            repeat_days=salvar_dias(self._dias),
             sound="default",
             icon=self._icon,
             color=self._color,
         )
+        if self.medication:  # editar não deve reativar nem mudar a data de criação
+            med.active = self.medication.active
+            med.created_at = self.medication.created_at
         self.on_save(med)
