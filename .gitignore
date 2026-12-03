@@ -48,3 +48,15 @@ build/
 # Banco de dados local e temporários
 tomo.db
 *.db
+
+# Banco de dados local
+tomo.db
+*.db
+
+# Flet build
+build/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
