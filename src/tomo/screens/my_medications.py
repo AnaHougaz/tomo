@@ -1,73 +1,77 @@
-"""Lista de remédios cadastrados + atalho para cadastrar."""
+"""Lista de remédios cadastrados."""
 from __future__ import annotations
 
 from typing import Callable
-
 import flet as ft
 
 from tomo import theme as T
-from tomo.components.ui import big_button, card, med_icon, mascot, section_title, txt
+from tomo.components.ui import big_button, card, med_icon, mascot, txt, border
 from tomo.models.medication import Medication
 
-
-def _repeat_label(repeat_days: str) -> str:
-    mapa = {
-        "all": "Todo dia", "weekdays": "Dias úteis", "weekends": "Fim de semana",
-        "0": "Toda segunda", "1": "Toda terça", "2": "Toda quarta",
-        "3": "Toda quinta", "4": "Toda sexta", "5": "Todo sábado",
-        "6": "Todo domingo", "none": "Só hoje",
-    }
-    return mapa.get(repeat_days, repeat_days)
-
-
 class MyMedicationsScreen:
-    def __init__(self, meds: list[Medication],
+    def __init__(self, meds: list[Medication], filtro_ativo: bool,
                  on_new: Callable[[], None],
                  on_edit: Callable[[Medication], None],
-                 on_delete: Callable[[Medication], None]) -> None:
+                 on_delete: Callable[[Medication], None],
+                 on_toggle: Callable[[Medication], None],
+                 on_filter: Callable[[bool], None]) -> None:
         self.meds = meds
+        self.filtro_ativo = filtro_ativo
         self.on_new = on_new
         self.on_edit = on_edit
         self.on_delete = on_delete
+        self.on_toggle = on_toggle
+        self.on_filter = on_filter
 
     def build(self) -> ft.Control:
         header = ft.Row([
-            txt("Meus remédios", 30, titulo=True),
-            big_button("+ Novo", lambda e: self.on_new(), T.AMARELO, T.INK),
-        ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-           vertical_alignment=ft.CrossAxisAlignment.CENTER)
+            txt("Meus Remédios", 28, titulo=True),
+            ft.IconButton(ft.Icons.ADD_CIRCLE, icon_color=T.BRANCO, bgcolor=T.VERDE, icon_size=32, on_click=lambda e: self.on_new())
+        ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
 
-        if not self.meds:
-            vazio = card(ft.Column([
-                mascot("dorme", 130),
-                txt("Nenhum remédio cadastrado ainda.", 16, bold=True),
-                txt("Cadastra o primeiro pra começar.", 12, T.CINZA),
-            ], horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=6),
-                bg=T.CEU, radius=24)
-            return ft.Column([header, vazio], spacing=14)
+        # Toggle Ativos/Pausados (Chama a função on_filter no app.py)
+        btn_ativos = ft.Container(
+            content=txt("Ativos", 14, T.BRANCO if self.filtro_ativo else T.INK, bold=True),
+            bgcolor=T.VERDE if self.filtro_ativo else None, border_radius=20,
+            padding=ft.Padding(20, 8, 20, 8), 
+            on_click=lambda e: self.on_filter(True) if not self.filtro_ativo else None
+        )
+        btn_pausados = ft.Container(
+            content=txt("Pausados", 14, T.BRANCO if not self.filtro_ativo else T.INK, bold=True),
+            bgcolor=T.VERDE if not self.filtro_ativo else None, border_radius=20,
+            padding=ft.Padding(20, 8, 20, 8), 
+            on_click=lambda e: self.on_filter(False) if self.filtro_ativo else None
+        )
+        toggle_row = ft.Container(
+            content=ft.Row([btn_ativos, btn_pausados], spacing=10),
+            bgcolor=T.BRANCO, border_radius=24, padding=4,
+            border=border(2, T.VERDE_CLARO)
+        )
 
-        itens = [section_title(f"{len(self.meds)} REMÉDIO(S)")]
-        for med in self.meds:
-            detalhes = f"{med.dosage or '—'} · {med.time_str} · {_repeat_label(med.repeat_days)}"
-            itens.append(card(
-                ft.Row([
-                    med_icon(med, 52),
-                    ft.Column([
-                        txt(med.name, 16, bold=True),
-                        txt(detalhes, 12, T.CINZA),
-                    ], spacing=1, expand=True),
-                    ft.IconButton(
-                        ft.Icons.EDIT_ROUNDED,
-                        icon_color=T.AZUL, icon_size=22,
-                        on_click=lambda e, m=med: self.on_edit(m),
-                    ),
-                    ft.IconButton(
-                        ft.Icons.DELETE_OUTLINE_ROUNDED,
-                        icon_color=T.ROSA, icon_size=22,
-                        on_click=lambda e, m=med: self.on_delete(m),
-                    ),
-                ], spacing=2, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                padding=12, radius=22,
-            ))
-        itens.append(ft.Container(height=8))
-        return ft.Column([header, *itens], spacing=10)
+        meds_filtrados = [m for m in self.meds if m.active == self.filtro_ativo]
+        
+        itens = [header, toggle_row, ft.Container(height=10)]
+        
+        if not meds_filtrados:
+            itens.append(txt("Nenhum remédio aqui.", 14, T.CINZA, bold=True))
+        else:
+            for med in meds_filtrados:
+                bg_color = T.VERDE_CLARO if med.color == T.VERDE else T.alpha(med.color, 0.3)
+                itens.append(
+                    ft.Container(
+                        content=ft.Row([
+                            med_icon(med, 44),
+                            ft.Column([
+                                txt(med.name, 16, T.INK, bold=True),
+                                txt(f"{med.dosage or '—'}", 12, T.CINZA),
+                                ft.Row([ft.Icon(ft.Icons.ACCESS_TIME, size=14, color=T.INK), txt(med.time_str, 12, T.INK, bold=True)], spacing=4)
+                            ], spacing=2, expand=True),
+                            ft.Switch(value=med.active, active_color=T.VERDE, on_change=lambda e, m=med: self.on_toggle(m)),
+                            ft.IconButton(ft.Icons.CHEVRON_RIGHT, icon_color=T.INK, on_click=lambda e, m=med: self.on_edit(m))
+                        ], vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                        bgcolor=bg_color, border_radius=20, padding=12,
+                        border=border(2, T.VERDE) if med.color == T.VERDE else border(1, T.CINZA)
+                    )
+                )
+        
+        return ft.Column(itens, spacing=12, scroll=ft.ScrollMode.AUTO, expand=True)

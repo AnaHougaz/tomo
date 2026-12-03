@@ -11,7 +11,7 @@ from tomo.components.ui import big_button, border, card, image, txt
 from tomo.models.medication import Medication
 
 ICONES = ["capsula", "redondo", "gotas", "sol", "lua", "xarope", "coracao", "folha"]
-CORES = [T.VERDE, T.LARANJA, T.AMARELO, T.AZUL, T.ROSA, T.ROXO, T.VERDE_ESC]
+CORES = [T.VERDE, T.VERDE_CLARO, T.AMARELO, T.VERMELHO]
 
 REPEAT_OPTIONS = [
     ft.dropdown.Option("all", "Todo dia"),
@@ -47,87 +47,72 @@ class NewMedicationScreen:
         if medication and medication.time_str:
             try:
                 h_val, m_val = medication.time_str.split(":")
-            except ValueError:
-                pass
+            except ValueError: pass
                 
         repeat_val = medication.repeat_days if medication else "all"
-        sound_val = medication.sound if medication else "default"
         self._icon = medication.icon if medication else ICONES[0]
         self._color = medication.color if medication else CORES[0]
         
-        borda = ft.OutlineInputBorder(border_radius=18, side=ft.BorderSide(2.5, T.INK))
-        borda_focus = ft.OutlineInputBorder(border_radius=18, side=ft.BorderSide(2.5, T.AZUL))
-        borda_style = {ft.ControlState.DEFAULT: borda, ft.ControlState.FOCUSED: borda_focus}
+        borda = ft.OutlineInputBorder(border_radius=14, side=ft.BorderSide(2, T.INK))
+        borda_style = {ft.ControlState.DEFAULT: borda, ft.ControlState.FOCUSED: borda}
 
-        self.nome = ft.TextField(label="Nome do remédio *", value=nome_val, hint_text="ex: Losartana", bgcolor=T.BRANCO, border=borda_style)
-        self.dosagem = ft.TextField(label="Dosagem (opcional)", value=dosagem_val, hint_text="ex: 50mg", bgcolor=T.BRANCO, border=borda_style)
+        self.nome = ft.TextField(label="Nome do medicamento", value=nome_val, hint_text="Ex: Losartana", bgcolor=T.BRANCO, border=borda_style, text_size=14)
+        self.dosagem = ft.TextField(label="Dosagem (opcional)", value=dosagem_val, hint_text="Ex: 50mg", bgcolor=T.BRANCO, border=borda_style, text_size=14)
+        self.obs = ft.TextField(label="Observações (opcional)", hint_text="Ex: tomar com água", bgcolor=T.BRANCO, border=borda_style, text_size=14)
         
-        self.hour_dd = ft.Dropdown(
-            options=[ft.dropdown.Option(f"{i:02d}") for i in range(24)],
-            value=h_val, bgcolor=T.BRANCO, border=borda_style, width=100
-        )
-        self.min_dd = ft.Dropdown(
-            options=[ft.dropdown.Option(f"{i:02d}") for i in range(0, 60, 5)],
-            value=m_val, bgcolor=T.BRANCO, border=borda_style, width=100
-        )
+        self.hour_dd = ft.Dropdown(options=[ft.dropdown.Option(f"{i:02d}") for i in range(24)], value=h_val, bgcolor=T.BRANCO, border=borda_style, width=90)
+        self.min_dd = ft.Dropdown(options=[ft.dropdown.Option(f"{i:02d}") for i in range(0, 60, 5)], value=m_val, bgcolor=T.BRANCO, border=borda_style, width=90)
 
-        self.repeat_dd = ft.Dropdown(
-            options=REPEAT_OPTIONS, value=repeat_val, bgcolor=T.BRANCO, border=borda_style, label="Repetir"
-        )
-        self.sound_dd = ft.Dropdown(
-            options=[
-                ft.dropdown.Option("default", "Som Padrão"),
-                ft.dropdown.Option("alarm", "Alarme"),
-                ft.dropdown.Option("notification", "Notificação"),
-                ft.dropdown.Option("none", "Silencioso"),
-            ],
-            value=sound_val, bgcolor=T.BRANCO, border=borda_style, label="Som do Alerta"
-        )
-
+        self.repeat_dd = ft.Dropdown(options=REPEAT_OPTIONS, value=repeat_val, bgcolor=T.BRANCO, border=borda_style)
+        
         self._icon_row = ft.Row(wrap=True, spacing=8, run_spacing=8, alignment=ft.MainAxisAlignment.CENTER)
         self._color_row = ft.Row(wrap=True, spacing=8, run_spacing=8, alignment=ft.MainAxisAlignment.CENTER)
 
     def build(self) -> ft.Control:
         self._render_pickers()
-        titulo = "Editar remédio" if self.medication else "Novo remédio"
+        titulo = "Editar Remédio" if self.medication else "Novo Remédio"
         
+        # Frasco centralizado
+        imagem_topo = ft.Row([
+            image("/images/frasco.svg", height=120)
+        ], alignment=ft.MainAxisAlignment.CENTER) if not self.medication else ft.Container()
+
         return ft.Column(
             [
                 ft.Row([
-                    txt(titulo, 28, titulo=True),
-                    ft.IconButton(ft.Icons.CLOSE_ROUNDED, icon_color=T.INK, on_click=lambda e: self.on_cancel()),
-                ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
-                card(ft.Column([self.nome, self.dosagem], spacing=12)),
-                txt("Horário", 13, T.CINZA, bold=True),
-                ft.Row([self.hour_dd, txt(":", 24, bold=True), self.min_dd], alignment=ft.MainAxisAlignment.CENTER, spacing=10),
-                txt("Repetição", 13, T.CINZA, bold=True),
-                self.repeat_dd,
-                txt("Alertas", 13, T.CINZA, bold=True),
-                self.sound_dd,
-                txt("Tipo", 13, T.CINZA, bold=True),
-                card(self._icon_row, padding=10),
-                txt("Cor", 13, T.CINZA, bold=True),
-                card(self._color_row, padding=12),
-                big_button("Salvar remédio", self._salvar, T.VERDE, T.BRANCO, ft.Icons.CHECK_ROUNDED),
-                big_button("Cancelar", lambda e: self.on_cancel(), T.BRANCO, T.INK),
-                ft.Container(height=8),
+                    ft.IconButton(ft.Icons.ARROW_BACK, icon_color=T.INK, on_click=lambda e: self.on_cancel()),
+                    txt(titulo, 22, titulo=True, expand=True),
+                ], alignment=ft.MainAxisAlignment.START),
+                imagem_topo,
+                self.nome,
+                self.dosagem,
+                txt("Horários", 12, T.INK, bold=True),
+                ft.Row([self.hour_dd, txt(":", 20, bold=True), self.min_dd, self.repeat_dd], spacing=10),
+                txt("Ícone e cor", 12, T.INK, bold=True),
+                self._icon_row,
+                self._color_row,
+                self.obs,
+                big_button("✓ Salvar Remédio", self._salvar, T.VERDE, T.BRANCO),
+                big_button("Cancelar", lambda e: self.on_cancel(), T.BRANCO, T.INK), # <-- CANCELAR EMBAIXO DO SALVAR
+                ft.Container(height=20),
             ],
-            spacing=12,
+            spacing=14,
+            scroll=ft.ScrollMode.AUTO
         )
 
     def _render_pickers(self) -> None:
         self._icon_row.controls = [
             ft.Container(
-                content=image(f"/icons/{k}.svg", 32, 32), width=52, height=52, border_radius=14,
-                bgcolor=T.alpha(self._color, 0.35) if k == self._icon else T.BRANCO,
-                border=border(2.5, T.INK) if k == self._icon else border(2, T.CINZA),
+                content=image(f"/icons/{k}.svg", 28, 28), width=44, height=44, border_radius=22,
+                bgcolor=T.alpha(self._color, 0.3) if k == self._icon else T.BRANCO,
+                border=border(2, T.INK) if k == self._icon else border(1, T.CINZA),
                 alignment=ft.Alignment(0, 0), on_click=lambda e, key=k: self._set_icon(key),
             ) for k in ICONES
         ]
         self._color_row.controls = [
             ft.Container(
-                width=40, height=40, bgcolor=c, border_radius=20,
-                border=border(4, T.INK) if c == self._color else border(2, T.CINZA),
+                width=32, height=32, bgcolor=c, border_radius=16,
+                border=border(3, T.INK) if c == self._color else border(1, T.CINZA),
                 on_click=lambda e, col=c: self._set_color(col),
             ) for c in CORES
         ]
@@ -163,7 +148,7 @@ class NewMedicationScreen:
             dosage=(self.dosagem.value or "").strip() or None,
             time_str=time_str,
             repeat_days=self.repeat_dd.value,
-            sound=self.sound_dd.value,
+            sound="default",
             icon=self._icon,
             color=self._color,
         )

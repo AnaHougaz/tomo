@@ -1,46 +1,43 @@
-"""Identidade visual do Tomô? — cores, fontes e utilidades de estilo."""
+"""Identidade visual do Tomô?."""
 from __future__ import annotations
 
-# ---- paleta brasileira: mata, sol, anil, hibisco, maracujá, açaí ----
-INK = "#2B1B17"        # café (contornos e textos)
-CREME = "#FFF6E5"      # fundo "areia"
+INK = "#121A16"        # Quase preto (mais escuro para leitura)
+CREME = "#FFF8EE"      # Fundo base
 BRANCO = "#FFFFFF"
-VERDE = "#14B36B"
-VERDE_ESC = "#0B8F55"
-AMARELO = "#FFC83D"
+VERDE = "#007A3D"      # Verde principal
+VERDE_ESC = "#00552A"  # Verde escuro
+VERDE_CLARO = "#D6EADF" # Verde pastel
+VERMELHO = "#D93838"   # Vermelho vibrante
+ROSA = "#D93838"       # Mantido para compatibilidade
+AMARELO = "#F4C45B"    # Amarelo
+CINZA = "#5C6660"      # Cinza escuro (legível)
 AZUL = "#2F6BFF"
-ROSA = "#FF5C8A"
-LARANJA = "#FF8A3D"
+ROXO = "#8E6CC8"  # ajuste o tom para combinar com a sua paleta
+
+# --- Cores restauradas (exigidas pelo calendário) ---
 ROXO = "#8B5CF6"
+LARANJA = "#FF8A3D"
 CEU = "#BFE3FF"
-CINZA = "#8C7B75"
 
 FONTS = {
     "Titulo": "/fonts/LilitaOne-Regular.ttf",
     "Corpo": "/fonts/Poppins-Medium.ttf",
-    "CorpoLeve": "/fonts/Poppins-Regular.ttf",
+    "CorpoLeve": "/fonts/Poppins-Medium.ttf",
     "CorpoBold": "/fonts/Poppins-Bold.ttf",
 }
 
-# cor do cabeçalho do calendário de papel, uma por mês (jan → dez)
-MONTH_COLORS = [AZUL, ROSA, VERDE, LARANJA, ROXO, AMARELO,
-                VERDE_ESC, AZUL, ROSA, LARANJA, ROXO, VERDE]
+MONTH_COLORS = [VERDE, VERDE_CLARO, AMARELO, VERDE, VERMELHO, AMARELO,
+                VERDE, VERDE_CLARO, AMARELO, VERDE, VERMELHO, AMARELO]
 
-# escala de fonte escolhida no perfil (1.0 = normal)
-_scale = {"value": 1.0}
-
+_scale = {"value": 1.05}
 
 def set_scale(v: float) -> None:
-    _scale["value"] = max(0.8, min(1.4, float(v)))
-
+    _scale["value"] = max(0.85, min(1.4, float(v)))
 
 def scale() -> float:
     return _scale["value"]
 
-
 def alpha(hex_color: str, a: float) -> str:
-    """'#RRGGBB' + opacidade → '#AARRGGBB' (formato do Flet)."""
     h = hex_color.lstrip("#")
-    if len(h) == 8:
-        h = h[2:]
+    if len(h) == 8: h = h[2:]
     return f"#{int(max(0, min(1, a)) * 255):02X}{h}"
