@@ -1,7 +1,7 @@
 """Cálculo de doses esperadas por dia."""
 from __future__ import annotations
 
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 
 from tomo.models.medication import DoseConfirmation, Medication
 
@@ -48,3 +48,17 @@ def day_summary(
         "skipped": skipped,
         "progress": confirmed / len(expected) if expected else 0.0,
     }
+
+def doses_between(
+    medications: list[Medication], start: datetime, end: datetime
+) -> list[tuple[Medication, datetime]]:
+    """Todas as doses esperadas entre `start` e `end` (inclusive, por dia)."""
+    result: list[tuple[Medication, datetime]] = []
+    current = start.date()
+    end_day = end.date()
+    while current <= end_day:
+        for med, sched in doses_for_date(medications, current):
+            if start <= sched <= end:
+                result.append((med, sched))
+        current += timedelta(days=1)
+    return result
