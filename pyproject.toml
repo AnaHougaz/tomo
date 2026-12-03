@@ -1,0 +1,33 @@
+[project]
+name = "tomo"
+version = "0.1.0"
+description = "Tomô? — Lembretes de medicamentos com carinho"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Seu Nome", email = "seu@email.com" }]
+keywords = ["saúde", "medicamentos", "lembretes", "acessibilidade"]
+dependencies = [
+    "flet>=0.24.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "ruff",
+    "pytest",
+    "flet[all]",
+]
+
+[project.scripts]
+tomo = "tomo.main:run"
+
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
