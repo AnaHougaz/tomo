@@ -30,4 +30,8 @@ Thumbs.db
 
 # Banco local de desenvolvimento
 *.db
-*.db-journal
+*.db-journal__pycache__/
+*.pyc
+tomo.db
+*.egg-info/
+.pytest_cache/

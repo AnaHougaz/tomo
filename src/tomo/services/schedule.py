@@ -62,3 +62,56 @@ def doses_between(
                 result.append((med, sched))
         current += timedelta(days=1)
     return result
+
+def day_statuses(
+    medications: list[Medication],
+    confirmations: list[DoseConfirmation],
+    days: list[date],
+    now: datetime | None = None,
+    since: date | None = None,
+) -> dict[date, str]:
+    """Status de cada dia, para pintar semana/calendário.
+
+    none    → sem doses (ou antes de o app existir)
+    full    → tomou tudo
+    partial → tomou parte
+    missed  → dia passado (ou hora já passou hoje) sem nenhuma dose tomada
+    pending → hoje, ainda há doses a vir e nenhuma tomada
+    future  → dia que ainda não chegou
+    """
+    now = now or datetime.now()
+    by_key = {(c.medication_id, c.scheduled_at): c for c in confirmations}
+    out: dict[date, str] = {}
+    for d in days:
+        doses = doses_for_date(medications, d)
+        if not doses or (since is not None and d < since):
+            out[d] = "none"
+            continue
+        done = sum(1 for m, s in doses
+                   if (c := by_key.get((m.id, s))) and c.status == "confirmed")
+        if done == len(doses):
+            out[d] = "full"
+        elif d > now.date():
+            out[d] = "future"
+        elif done > 0:
+            out[d] = "partial"
+        elif d == now.date() and any(s > now for _, s in doses):
+            out[d] = "pending"
+        else:
+            out[d] = "missed"
+    return out
+
+
+def current_streak(statuses: dict[date, str], today: date) -> int:
+    """Dias seguidos com tudo tomado, contando de hoje para trás.
+
+    Hoje ainda incompleto não quebra a sequência (a pessoa ainda tem o dia).
+    """
+    streak = 0
+    d = today
+    if statuses.get(d) in ("partial", "pending", "none", "future"):
+        d -= timedelta(days=1)
+    while statuses.get(d) == "full":
+        streak += 1
+        d -= timedelta(days=1)
+    return streak
