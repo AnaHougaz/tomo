@@ -235,14 +235,13 @@ class TomoApp:
                 cor_bg = T.VERDE_CLARO if on else None
                 cor_fg = T.VERDE if on else T.CINZA
 
-            row = [
-                ft.Icon(icon, color=cor_fg, size=24),
-                txt(label, 10, cor_fg, bold=on or i == 2)
-            ]
+            # só o ícone: os textos não cabiam e quebravam de linha
             botoes.append(ft.Container(
-                content=ft.Column(row, spacing=2, alignment=ft.MainAxisAlignment.CENTER, horizontal_alignment=ft.CrossAxisAlignment.CENTER),
+                content=ft.Icon(icon, color=cor_fg, size=28),
                 bgcolor=cor_bg, border_radius=16,
-                padding=pad(12, 8, 12, 8),
+                padding=pad(12, 12, 12, 12),
+                alignment=ft.Alignment(0, 0),
+                tooltip=label,
                 on_click=lambda e, k=i: self._tab_change(k), expand=True
             ))
         self.nav.content = ft.Container(
