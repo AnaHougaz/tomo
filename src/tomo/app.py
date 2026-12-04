@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
 import flet as ft
 import flet_notifications as ftn
@@ -33,7 +34,9 @@ FRASES = [
 ACERTOS = ["Boa, {n}! Anotado!", "Isso aí, {n}!", "Show! Mais uma de boa.", "Arrasou, {n}!", "Fechou! Tá no jeito."]
 NAO_TOMOU = ["Tudo bem, {n}. Anotei aqui.", "Sem stress! Anotado."]
 
-NOTIF_TITLE = "Tomô? 💊"
+NOTIF_TITLE = "Tomô? ⏰"
+CANAL_ALARME = "tomo_alarme_v1"  # mudou o som? troque o v1 por v2
+MASCOTE = Path(__file__).parent / "assets" / "images" / "mascote.png"  # opcional
 
 
 class TomoApp:
@@ -41,7 +44,7 @@ class TomoApp:
         self.db = db or Database()
         self.page: ft.Page | None = None
         self.user: User | None = None
-        self.notifications = ftn.Notifications()
+        self.notifications: ftn.Notifications | None = None  # criado em build()
         self._tab = 0
         self._filtro_meds = True
         self._hist_mode = "week"
@@ -55,6 +58,8 @@ class TomoApp:
 
     def build(self, page: ft.Page) -> None:
         self.page = page
+        # precisa ser criado com a página já existindo, para se registrar nela
+        self.notifications = ftn.Notifications()
         page.title = "Tomô?"
         page.theme_mode = ft.ThemeMode.LIGHT
         page.bgcolor = T.CREME
@@ -84,7 +89,11 @@ class TomoApp:
 
         # --- FUNDO E CONTEÚDO ---
         # O Column com o conteúdo do app
-        shell = ft.Column([self.content, self.nav], expand=True, spacing=0)
+        # SafeArea: afasta o app da câmera, barra de status e botões do Android
+        shell = ft.SafeArea(
+            content=ft.Column([self.content, self.nav], expand=True, spacing=0),
+            expand=True,
+        )
 
         # Container que preenche TUDO (expand=True) com a imagem de fundo.
         # Usamos JPG (e não SVG): DecorationImage usa o decodificador raster
@@ -101,7 +110,9 @@ class TomoApp:
                         alignment=ft.Alignment(0, 1)
                     ),
                     # O conteúdo do app fica por cima
-                    shell
+                    # espaço fixo: topo desce, menu sobe (ajuste os dois números)
+                    ft.Container(content=shell, padding=pad(0, 24, 0, 32),
+                                 left=0, top=0, right=0, bottom=0)
                 ],
                 expand=True
             )
@@ -119,11 +130,10 @@ class TomoApp:
         try:
             if not await self.notifications.request_permissions():
                 return
-            await self.notifications.create_channel(ftn.NotificationChannel(
-                id="tomo_alertas", name="Lembretes de Remédio",
-                importance=ftn.AndroidImportance.HIGH))
+            await self._criar_canal()
             if not await self.notifications.can_schedule_exact_alarms():
                 await self.notifications.request_exact_alarm_permission()
+            await self.notifications.request_full_screen_intent_permission()
             for med in self.db.list_medications(self.user.id, only_active=True):
                 await self._agendar_medicamento(med)
         except Exception as e:
@@ -134,9 +144,24 @@ class TomoApp:
             return ftn.AndroidScheduleMode.EXACT_ALLOW_WHILE_IDLE
         return ftn.AndroidScheduleMode.INEXACT_ALLOW_WHILE_IDLE
 
+    async def _criar_canal(self) -> None:
+        await self.notifications.create_channel(ftn.NotificationChannel(
+            id=CANAL_ALARME, name="Alarme de remédio",
+            importance=ftn.AndroidImportance.MAX,
+            sound="tomo_alarme",
+            audio_attributes_usage=ftn.AndroidAudioAttributesUsage.ALARM,
+            vibration_pattern=[0, 800, 500, 800]))
+
     def _opcoes_notificacao(self):
-        return ftn.NotificationOptions(
-            android=ftn.AndroidOptions(channel="tomo_alertas"))
+        mascote = (ftn.AndroidBytesBitmap(data=MASCOTE.read_bytes())
+                   if MASCOTE.exists() else None)
+        return ftn.NotificationOptions(android=ftn.AndroidOptions(
+            channel=CANAL_ALARME,
+            category=ftn.AndroidCategory.ALARM,
+            visibility=ftn.AndroidVisibility.PUBLIC,  # aparece na tela bloqueada
+            full_screen_intent=True,
+            additional_flags=ftn.AndroidFlag.INSISTENT,  # toca até a pessoa agir
+            large_icon=mascote))
 
     async def _agendar_medicamento(self, med: Medication) -> None:
         if (self.page.web or not self.user.notifications_enabled
@@ -407,7 +432,7 @@ class TomoApp:
                 self.suggestions_box.controls = [
                     ft.Container(
                         content=ft.Row([ft.Icon(ft.Icons.MEDICATION, size=16, color=T.VERDE), txt(m.name, 14, bold=True)]),
-                        bgcolor=T.BRANCO, border=ft.border.all(1, T.CINZA),
+                        bgcolor=T.BRANCO, border=border(1, T.CINZA),
                         border_radius=12, padding=10,
                         on_click=lambda e, name=m.name: self._select_suggestion(name)
                     ) for m in filtered
@@ -519,7 +544,10 @@ class TomoApp:
 
     def _show_edit_medication(self, med: Medication) -> None:
         if not self.user: return
-        screen = NewMedicationScreen(page=self.page, user_id=self.user.id, on_save=self._save_medication, on_cancel=self._show_medications, medication=med)
+        screen = NewMedicationScreen(
+            page=self.page, user_id=self.user.id, on_save=self._save_medication,
+            on_cancel=self._show_medications, medication=med,
+            on_delete=self._confirm_delete_med)
         self._put([screen.build()], spacing=12)
 
     def _save_medication(self, med: Medication) -> None:

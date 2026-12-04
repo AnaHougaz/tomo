@@ -41,7 +41,7 @@ copyright = "Copyright © 2026 Tomô?"
 org = "com.tomo"
 
 [tool.flet.app]
-path = "src/tomo"
+path = "src"
 module = "main"
 
 [tool.flet.android]

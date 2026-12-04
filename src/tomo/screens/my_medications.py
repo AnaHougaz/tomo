@@ -44,13 +44,13 @@ class MyMedicationsScreen:
         btn_ativos = ft.Container(
             content=txt("Ativos", 14, T.BRANCO if self.filtro_ativo else T.INK, bold=True),
             bgcolor=T.VERDE if self.filtro_ativo else None, border_radius=20,
-            padding=ft.Padding(20, 8, 20, 8), 
+            padding=ft.Padding(20, 8, 20, 8),
             on_click=lambda e: self.on_filter(True) if not self.filtro_ativo else None
         )
         btn_pausados = ft.Container(
             content=txt("Pausados", 14, T.BRANCO if not self.filtro_ativo else T.INK, bold=True),
             bgcolor=T.VERDE if not self.filtro_ativo else None, border_radius=20,
-            padding=ft.Padding(20, 8, 20, 8), 
+            padding=ft.Padding(20, 8, 20, 8),
             on_click=lambda e: self.on_filter(False) if self.filtro_ativo else None
         )
         toggle_row = ft.Container(
@@ -60,14 +60,29 @@ class MyMedicationsScreen:
         )
 
         meds_filtrados = [m for m in self.meds if m.active == self.filtro_ativo]
-        
+
         itens = [header, toggle_row, ft.Container(height=10)]
-        
+
         if not meds_filtrados:
             itens.append(txt("Nenhum remédio aqui.", 14, T.CINZA, bold=True))
         else:
             for med in meds_filtrados:
                 bg_color = T.VERDE_CLARO if med.color == T.VERDE else T.alpha(med.color, 0.3)
+
+                # Lado direito: pausar/retomar em cima, excluir e editar embaixo
+                acoes = ft.Column([
+                    ft.Switch(value=med.active, active_color=T.VERDE,
+                              on_change=lambda e, m=med: self.on_toggle(m)),
+                    ft.Row([
+                        ft.IconButton(ft.Icons.DELETE_OUTLINE_ROUNDED, icon_color=T.VERMELHO,
+                                      icon_size=22, tooltip="Remover",
+                                      on_click=lambda e, m=med: self.on_delete(m)),
+                        ft.IconButton(ft.Icons.CHEVRON_RIGHT, icon_color=T.INK, icon_size=22,
+                                      tooltip="Editar",
+                                      on_click=lambda e, m=med: self.on_edit(m)),
+                    ], spacing=0, alignment=ft.MainAxisAlignment.END),
+                ], spacing=0, horizontal_alignment=ft.CrossAxisAlignment.END)
+
                 itens.append(
                     ft.Container(
                         content=ft.Row([
@@ -78,12 +93,11 @@ class MyMedicationsScreen:
                                 ft.Row([ft.Icon(ft.Icons.ACCESS_TIME, size=14, color=T.INK), txt(med.time_str, 12, T.INK, bold=True)], spacing=4),
                                 ft.Row([ft.Icon(ft.Icons.CALENDAR_TODAY, size=14, color=T.INK), txt(texto_dias(med.repeat_days), 12, T.INK, bold=True, expand=True)], spacing=4)
                             ], spacing=2, expand=True),
-                            ft.Switch(value=med.active, active_color=T.VERDE, on_change=lambda e, m=med: self.on_toggle(m)),
-                            ft.IconButton(ft.Icons.CHEVRON_RIGHT, icon_color=T.INK, on_click=lambda e, m=med: self.on_edit(m))
+                            acoes,
                         ], vertical_alignment=ft.CrossAxisAlignment.CENTER),
                         bgcolor=bg_color, border_radius=20, padding=12,
                         border=border(2, T.VERDE) if med.color == T.VERDE else border(1, T.CINZA)
                     )
                 )
-        
+
         return ft.Column(itens, spacing=12, scroll=ft.ScrollMode.AUTO, expand=True)
