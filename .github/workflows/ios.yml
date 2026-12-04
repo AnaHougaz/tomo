@@ -1,0 +1,54 @@
+# Gera o app do iPhone SEM assinatura (não precisa de conta paga da Apple).
+# Depois você assina e instala no iPhone com o iloader, usando seu Apple ID.
+#
+# Salve este arquivo em:  .github/workflows/ios.yml
+# Para rodar: aba Actions > "Build iOS (sem assinatura)" > Run workflow
+name: Build iOS (sem assinatura)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v4
+
+      - name: Instalar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar Rosetta (algumas ferramentas do Flutter pedem)
+        run: sudo softwareupdate --install-rosetta --agree-to-license || true
+
+      - name: Instalar Flet
+        run: pip install "flet[all]"
+
+      - name: Gerar o app iOS
+        run: flet build ipa --yes
+
+      - name: Montar o .ipa a partir do .xcarchive
+        run: |
+          ARCHIVE=$(find . -name "*.xcarchive" -type d | head -n 1)
+          echo "Archive: $ARCHIVE"
+          if [ -z "$ARCHIVE" ]; then
+            echo "Nenhum .xcarchive encontrado. Conteúdo de build/:"
+            find build -maxdepth 4 | head -n 80
+            exit 1
+          fi
+          APP=$(find "$ARCHIVE/Products/Applications" -maxdepth 1 -name "*.app" | head -n 1)
+          echo "App: $APP"
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry Tomo.ipa Payload
+          ls -lh Tomo.ipa
+
+      - name: Guardar o .ipa para download
+        uses: actions/upload-artifact@v4
+        with:
+          name: Tomo-ios
+          path: Tomo.ipa
+          if-no-files-found: error

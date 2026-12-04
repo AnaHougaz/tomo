@@ -124,27 +124,36 @@ class TomoApp:
             page.run_task(self._iniciar_notificacoes)
 
     # ======================================================== notificações
+    def _android(self) -> bool:
+        """Canais, alarme exato e tela cheia só existem no Android."""
+        return "android" in str(self.page.platform).lower()
+
     async def _iniciar_notificacoes(self) -> None:
         if self.page.web or not self.user or not self.user.notifications_enabled:
             return
         try:
             if not await self.notifications.request_permissions():
                 return
-            await self._criar_canal()
-            if not await self.notifications.can_schedule_exact_alarms():
-                await self.notifications.request_exact_alarm_permission()
-            await self.notifications.request_full_screen_intent_permission()
+            if self._android():
+                await self._criar_canal()
+                if not await self.notifications.can_schedule_exact_alarms():
+                    await self.notifications.request_exact_alarm_permission()
+                await self.notifications.request_full_screen_intent_permission()
             for med in self.db.list_medications(self.user.id, only_active=True):
                 await self._agendar_medicamento(med)
         except Exception as e:
             print(f"[notificações] erro ao iniciar: {e!r}")
 
     async def _modo_agendamento(self):
+        if not self._android():  # iOS não usa modo de agendamento
+            return ftn.AndroidScheduleMode.INEXACT_ALLOW_WHILE_IDLE
         if await self.notifications.can_schedule_exact_alarms():
             return ftn.AndroidScheduleMode.EXACT_ALLOW_WHILE_IDLE
         return ftn.AndroidScheduleMode.INEXACT_ALLOW_WHILE_IDLE
 
     async def _criar_canal(self) -> None:
+        if not self._android():
+            return
         await self.notifications.create_channel(ftn.NotificationChannel(
             id=CANAL_ALARME, name="Alarme de remédio",
             importance=ftn.AndroidImportance.MAX,
