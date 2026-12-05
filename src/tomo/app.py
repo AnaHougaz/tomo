@@ -9,6 +9,7 @@ import flet_notifications as ftn
 
 from tomo import theme as T
 from tomo.components import calendario as cal
+from tomo.components.tour import Tour, tour_visto
 from tomo.components.ui import (AVATARS, avatar, avatar_picker, big_button, border, card, chip,
                                 hard_shadow, mascot, med_icon, pad, remove_profile_photo,
                                 round_btn, save_profile_photo, section_title, snack, toggle, txt)
@@ -70,6 +71,7 @@ class TomoApp:
         self.user: User | None = None
         self.notifications: ftn.Notifications | None = None  # criado em build()
         self.file_picker: ft.FilePicker | None = None        # criado em build()
+        self._tour: Tour | None = None
         self._tab = 0
         self._filtro_meds = True
         self._hist_mode = "week"
@@ -146,7 +148,20 @@ class TomoApp:
         page.add(fundo)
 
         if self.user:
-            page.run_task(self._iniciar_notificacoes)
+            page.run_task(self._iniciar_e_tour)
+
+    # ======================================================== tour de primeira vez
+    async def _iniciar_e_tour(self) -> None:
+        """Pede permissão de notificação primeiro; depois mostra o tour (só na primeira vez)."""
+        await self._iniciar_notificacoes()
+        if self.user and not tour_visto():
+            self._iniciar_tour()
+
+    def _iniciar_tour(self) -> None:
+        if self._tab != 0:
+            self._tab_change(0)          # o tour explica a tela inicial
+        self._tour = Tour(self.page)
+        self._tour.start()
 
     # ======================================================== notificações
     def _android(self) -> bool:
@@ -347,7 +362,7 @@ class TomoApp:
         T.set_scale(self.user.font_scale)
         snack(self.page, f"Bem-vindo(a), {self.user.first_name}!", T.VERDE)
         self._tab_change(0)
-        self.page.run_task(self._iniciar_notificacoes)
+        self.page.run_task(self._iniciar_e_tour)
 
     # ======================================================== util
     def _saudacao(self) -> tuple[str, str]:
@@ -699,7 +714,8 @@ class TomoApp:
             section_title("COMO A GENTE TE CHAMA?"), nome,
             section_title("PREFERÊNCIAS"),
             card(ft.Column([ft.Row([txt("Avisar na hora do remédio", 14, bold=True, expand=True), ft.Switch(value=u.notifications_enabled, on_change=self._on_notif_change, active_color=T.VERDE)]), txt("Tamanho das letras", 14, bold=True), slider], spacing=4)),
-            card(ft.Row([mascot("feliz", 90), ft.Column([txt("Tomô? v0.5", 20, titulo=True), txt("Copyright © 2026 Tomô?", 12, T.INK, leve=True)], spacing=2, expand=True)], vertical_alignment=ft.CrossAxisAlignment.CENTER), bg=T.AMARELO, radius=24),
+            big_button("Ver o tour de novo", lambda e: self._iniciar_tour(), T.BRANCO, T.INK, ft.Icons.HELP_OUTLINE_ROUNDED),
+            card(ft.Row([mascot("feliz", 90), ft.Column([txt("Tomô? v0.6", 20, titulo=True), txt("Copyright © 2026 Tomô?", 12, T.INK, leve=True)], spacing=2, expand=True)], vertical_alignment=ft.CrossAxisAlignment.CENTER), bg=T.AMARELO, radius=24),
             ft.Container(height=8),
         ])
 
