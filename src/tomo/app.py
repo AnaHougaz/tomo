@@ -9,15 +9,14 @@ import flet_notifications as ftn
 
 from tomo import theme as T
 from tomo.components import calendario as cal
-from tomo.components.ui import (AVATARS, avatar, big_button, border, card, chip,
-                                hard_shadow, mascot, med_icon, pad, round_btn,
-                                section_title, snack, toggle, txt)
+from tomo.components.ui import (AVATARS, avatar, avatar_picker, big_button, border, card, chip,
+                                hard_shadow, mascot, med_icon, pad, remove_profile_photo,
+                                round_btn, save_profile_photo, section_title, snack, toggle, txt)
 from tomo.models.medication import DoseConfirmation, Medication
 from tomo.models.user import User
 from tomo.screens import MyMedicationsScreen, NewMedicationScreen, OnboardingScreen
 from tomo.services.database import Database
-from tomo.services.schedule import (current_streak, day_statuses, day_summary,
-                                    doses_for_date)
+from tomo.services.schedule import day_statuses, day_summary, doses_for_date
 
 # Compatibilidade com Flet 1.x
 _FIT = getattr(ft, "BoxFit", None) or getattr(ft, "ImageFit")
@@ -38,6 +37,31 @@ NOTIF_TITLE = "Tomô? ⏰"
 CANAL_ALARME = "tomo_alarme_v1"  # mudou o som? troque o v1 por v2
 MASCOTE = Path(__file__).parent / "assets" / "images" / "mascote.png"  # opcional
 
+# False = tocar em "Tomei"/"Não tomei" na tela bloqueada NÃO abre o app (a baixa fica guardada
+# e é aplicada quando o app abrir). True = abre o app na hora (pede Face ID) e dá baixa na hora.
+ACAO_ABRE_APP = False
+
+# ---- ids de notificação ESTÁVEIS: um id por dose (remédio + dia + hora) ----
+_EPOCH = date(2026, 1, 1)
+_SNOOZE_BASE = 2_000_000_000          # lembrete adiado: 2.000.000.000 + id do remédio
+
+
+def _notif_id(med_id: int, sched: datetime) -> int:
+    dia = (sched.date() - _EPOCH).days % 1000
+    return ((med_id % 500) * 1000 + dia) * 1440 + sched.hour * 60 + sched.minute   # < 2^31
+
+
+def _payload(med_id: int, sched: datetime) -> str:
+    return f"dose|{med_id}|{sched.isoformat()}"
+
+
+def _parse_payload(p: str | None) -> tuple[int, datetime] | None:
+    try:
+        tag, med_id, iso = (p or "").split("|", 2)
+        return (int(med_id), datetime.fromisoformat(iso)) if tag == "dose" else None
+    except ValueError:
+        return None
+
 
 class TomoApp:
     def __init__(self, db: Database | None = None) -> None:
@@ -45,6 +69,7 @@ class TomoApp:
         self.page: ft.Page | None = None
         self.user: User | None = None
         self.notifications: ftn.Notifications | None = None  # criado em build()
+        self.file_picker: ft.FilePicker | None = None        # criado em build()
         self._tab = 0
         self._filtro_meds = True
         self._hist_mode = "week"
@@ -59,7 +84,8 @@ class TomoApp:
     def build(self, page: ft.Page) -> None:
         self.page = page
         # precisa ser criado com a página já existindo, para se registrar nela
-        self.notifications = ftn.Notifications()
+        self.notifications = ftn.Notifications(on_action=self._on_notif_action, on_tap=self._on_notif_tap)
+        self.file_picker = ft.FilePicker()
         page.title = "Tomô?"
         page.theme_mode = ft.ThemeMode.LIGHT
         page.bgcolor = T.CREME
@@ -88,7 +114,6 @@ class TomoApp:
             self._show_onboarding()
 
         # --- FUNDO E CONTEÚDO ---
-        # O Column com o conteúdo do app
         # SafeArea: afasta o app da câmera, barra de status e botões do Android
         shell = ft.SafeArea(
             content=ft.Column([self.content, self.nav], expand=True, spacing=0),
@@ -139,8 +164,7 @@ class TomoApp:
                 if not await self.notifications.can_schedule_exact_alarms():
                     await self.notifications.request_exact_alarm_permission()
                 await self.notifications.request_full_screen_intent_permission()
-            for med in self.db.list_medications(self.user.id, only_active=True):
-                await self._agendar_medicamento(med)
+            await self._resync_notificacoes()
         except Exception as e:
             print(f"[notificações] erro ao iniciar: {e!r}")
 
@@ -172,35 +196,90 @@ class TomoApp:
             additional_flags=ftn.AndroidFlag.INSISTENT,  # toca até a pessoa agir
             large_icon=mascote))
 
-    async def _agendar_medicamento(self, med: Medication) -> None:
-        if (self.page.web or not self.user.notifications_enabled
-                or not med.active or not med.notifications_enabled):
+    def _acoes_notificacao(self) -> list:
+        """Botões que aparecem na notificação (iPhone: segure/deslize a notificação para ver)."""
+        return [
+            ftn.NotificationAction(id="tomei", title="✅ Tomei", foreground=ACAO_ABRE_APP),
+            ftn.NotificationAction(id="nao_tomei", title="❌ Não tomei", foreground=ACAO_ABRE_APP,
+                                   destructive=True),
+        ]
+
+    def _limite_notificacoes(self) -> int:
+        return 200 if self._android() else 60      # iOS guarda no máximo 64 agendadas
+
+    async def _resync_notificacoes(self) -> None:
+        """Refaz TODA a agenda de lembretes a partir do banco.
+
+        Cancela tudo e agenda de novo só as doses futuras que ainda NÃO foram tomadas/puladas.
+        Cada dose tem um id fixo, então nunca sobra lembrete velho nem duplicado.
+        """
+        if self.page.web or not self.user:
             return
         try:
-            now = datetime.now()  # sem fuso = horário do aparelho
-            doses = [d for i in range(15)
-                     for d in doses_for_date([med], now.date() + timedelta(days=i))]
-            futuras = [quando for _, quando in doses if quando > now][:10]
+            await self.notifications.cancel_all_pending()
+            if not self.user.notifications_enabled:
+                return
+            now = datetime.now()
+            meds = [m for m in self.db.list_medications(self.user.id, only_active=True)
+                    if getattr(m, "notifications_enabled", True)]
+            confs = self.db.list_confirmations_between(
+                self.user.id, now - timedelta(days=1), now + timedelta(days=16))
+            feitas = {(c.medication_id, c.scheduled_at) for c in confs if c.status != "pending"}
+            futuras = sorted(
+                ((s, m) for m in meds for i in range(15)
+                 for _, s in doses_for_date([m], now.date() + timedelta(days=i))
+                 if s > now and (m.id, s) not in feitas),
+                key=lambda x: x[0])[: self._limite_notificacoes()]
             modo = await self._modo_agendamento()
-            for idx, quando in enumerate(futuras):
+            opcoes = self._opcoes_notificacao()
+            acoes = self._acoes_notificacao()
+            for quando, med in futuras:
                 await self.notifications.schedule(
-                    id=med.id * 1000 + idx, when=quando, title=NOTIF_TITLE,
+                    id=_notif_id(med.id, quando), when=quando, title=NOTIF_TITLE,
                     body=f"Tá na hora do seu {med.name}"
                          + (f" ({med.dosage})" if med.dosage else "") + ".",
-                    payload=f"med:{med.id}", schedule_mode=modo,
-                    options=self._opcoes_notificacao())
+                    payload=_payload(med.id, quando), actions=acoes,
+                    schedule_mode=modo, options=opcoes)
         except Exception as e:
-            print(f"[notificações] erro {med.name}: {e!r}")
+            print(f"[notificações] erro ao reagendar: {e!r}")
 
-    async def _cancelar_todas_notificacoes(self) -> None:
-        try: await self.notifications.cancel_all()
-        except Exception: pass
+    async def _cancelar_dose(self, med_id: int, sched: datetime) -> None:
+        """Tirou/marcou a dose no app? Some o lembrete dela (agendado ou já na tela)."""
+        if self.page.web:
+            return
+        for nid in (_notif_id(med_id, sched), _SNOOZE_BASE + med_id):
+            try:
+                await self.notifications.cancel(nid)
+            except Exception as e:
+                print(f"[notificações] erro ao cancelar {nid}: {e!r}")
 
-    async def _cancelar_notificacoes_medicamento(self, med: Medication) -> None:
-        if self.page.web: return
-        for idx in [*range(10), 999]:  # 999 = lembrete adiado
-            try: await self.notifications.cancel(med.id * 1000 + idx)
-            except Exception: pass
+    async def _on_notif_action(self, e) -> None:
+        """Botão 'Tomei' / 'Não tomei' tocado na notificação."""
+        dose = _parse_payload(e.payload)
+        if not dose or e.action_id not in ("tomei", "nao_tomei"):
+            return
+        med_id, sched = dose
+        agora = datetime.now()
+        # se a baixa só chegou horas depois (app estava fechado), registra no horário da dose
+        quando = agora if (agora - sched).total_seconds() <= 1800 else sched
+        if e.action_id == "tomei":
+            self.db.confirm_dose(med_id, sched, quando)
+        else:
+            self.db.skip_dose(med_id, sched, quando)
+        await self._cancelar_dose(med_id, sched)
+        self._refresh_tab()
+
+    async def _on_notif_tap(self, e) -> None:
+        self._refresh_tab()
+
+    def _refresh_tab(self) -> None:
+        """Redesenha a aba atual (só as que mostram doses) depois de uma baixa vinda da notificação."""
+        if not self.user or not self.page:
+            return
+        if self._tab == 0:
+            self._show_home()
+        elif self._tab == 3:
+            self._render_hist()
 
     # ======================================================== navegação
     def _tab_change(self, i: int) -> None:
@@ -298,11 +377,11 @@ class TomoApp:
         if status == "confirmed":
             sub, subc = f"tomou às {conf.confirmed_at:%H:%M}", T.VERDE
             botao = ft.Container(ft.Icon(ft.Icons.CHECK_ROUNDED, color=T.BRANCO, size=24), width=44, height=44, bgcolor=T.VERDE, border_radius=22, border=border(), alignment=ft.Alignment(0, 0))
-            acao = lambda e: (self.db.undo_confirmation(med.id, sched), after())
+            acao = lambda e: self._desfazer(med, sched, after)
         elif status == "skipped":
             sub, subc = "não tomou", T.VERMELHO
             botao = ft.Container(ft.Icon(ft.Icons.CLOSE_ROUNDED, color=T.BRANCO, size=24), width=44, height=44, bgcolor=T.VERMELHO, border_radius=22, border=border(), alignment=ft.Alignment(0, 0))
-            acao = lambda e: (self.db.undo_confirmation(med.id, sched), after())
+            acao = lambda e: self._desfazer(med, sched, after)
         else:
             atrasado = sched < now - timedelta(minutes=30)
             sub, subc = ("passou do horário" if atrasado else "ainda não tomou"), (T.VERMELHO if atrasado else T.CINZA)
@@ -335,19 +414,28 @@ class TomoApp:
         else:
             self.db.skip_dose(med.id, sched)
             snack(self.page, self._pick(NAO_TOMOU), T.VERMELHO)
+        # tomou antes do horário? o lembrete dessa dose não pode tocar depois
+        self.page.run_task(self._cancelar_dose, med.id, sched)
+        after()
+
+    def _desfazer(self, med: Medication, sched: datetime, after) -> None:
+        """Desmarcou: a dose volta a ser pendente, então o lembrete dela volta a valer."""
+        self.db.undo_confirmation(med.id, sched)
+        self.page.run_task(self._resync_notificacoes)
         after()
 
     def _adiar(self, med: Medication, sched: datetime, after) -> None:
         snack(self.page, "Lembrete adiado por 5 minutos!", T.AMARELO)
         async def _agendar_adiado():
-            if self.page.web or not med.notifications_enabled: return
+            if self.page.web or not getattr(med, "notifications_enabled", True): return
             try:
                 await self.notifications.schedule(
-                    id=med.id * 1000 + 999,
+                    id=_SNOOZE_BASE + med.id,
                     when=timedelta(minutes=5),
                     title=NOTIF_TITLE,
                     body=f"Tá na hora do seu {med.name} (adiado)",
-                    payload=f"med:{med.id}",
+                    payload=_payload(med.id, sched),
+                    actions=self._acoes_notificacao(),
                     schedule_mode=await self._modo_agendamento(),
                     options=self._opcoes_notificacao(),
                 )
@@ -369,10 +457,13 @@ class TomoApp:
 
         oi, nome = self._saudacao()
 
-        topo = ft.Column([
-            txt(f"{oi},", 18, T.INK, bold=True),
-            txt(f"{nome}!", 40, T.VERDE, titulo=True),
-        ], spacing=0, horizontal_alignment=ft.CrossAxisAlignment.CENTER)
+        topo = ft.Row([
+            avatar(self.user.avatar_path, 72, on_click=lambda e: self._tab_change(4)),
+            ft.Column([
+                txt(f"{oi},", 18, T.INK, bold=True),
+                txt(f"{nome}!", 34, T.VERDE, titulo=True),
+            ], spacing=0),
+        ], alignment=ft.MainAxisAlignment.CENTER, vertical_alignment=ft.CrossAxisAlignment.CENTER, spacing=14)
 
         progresso = card(
             ft.Column([
@@ -539,10 +630,7 @@ class TomoApp:
         med.active = not med.active
         self.db.update_medication(med)
         snack(self.page, f"{med.name} {'retomado' if med.active else 'pausado'}!", T.VERDE if med.active else T.VERMELHO)
-        async def _sincronizar():
-            await self._cancelar_notificacoes_medicamento(med)
-            await self._agendar_medicamento(med)  # ignora se estiver pausado
-        self.page.run_task(_sincronizar)
+        self.page.run_task(self._resync_notificacoes)
         self._show_medications()
 
     def _show_new_medication(self) -> None:
@@ -566,10 +654,8 @@ class TomoApp:
         else:
             self.db.create_medication(med)
             snack(self.page, f"{med.name} cadastrado!", T.VERDE)
-        async def _agenda():
-            if is_edit: await self._cancelar_notificacoes_medicamento(med)
-            await self._agendar_medicamento(med)
-        self.page.run_task(_agenda)
+        # refaz a agenda inteira: horários antigos somem, os novos entram
+        self.page.run_task(self._resync_notificacoes)
         self._show_medications()
 
     def _confirm_delete_med(self, med: Medication) -> None:
@@ -581,13 +667,11 @@ class TomoApp:
         self._open_dialog(dialog)
 
     def _delete_med(self, med: Medication) -> None:
-        async def _do():
-            await self._cancelar_notificacoes_medicamento(med)
-            self.db.delete_medication(med.id)
-            self._close_dialog()
-            snack(self.page, f"{med.name} removido.", T.VERMELHO)
-            self._show_medications()
-        self.page.run_task(_do)
+        self.db.delete_medication(med.id)
+        self._close_dialog()
+        snack(self.page, f"{med.name} removido.", T.VERMELHO)
+        self.page.run_task(self._resync_notificacoes)
+        self._show_medications()
 
     def _open_dialog(self, dialog: ft.AlertDialog) -> None:
         if hasattr(self.page, "show_dialog"): self.page.show_dialog(dialog)
@@ -605,11 +689,19 @@ class TomoApp:
         borda = ft.OutlineInputBorder(border_radius=18, side=ft.BorderSide(2.5, T.INK))
         borda_focus = ft.OutlineInputBorder(border_radius=18, side=ft.BorderSide(2.5, T.VERDE))
         nome = ft.TextField(label="Seu nome", value=u.name, border={ft.ControlState.DEFAULT: borda, ft.ControlState.FOCUSED: borda_focus}, bgcolor=T.BRANCO, on_change=self._on_name_change)
-        escolhas = ft.Row([avatar(p, 50, selected=(u.avatar_path == p or (not u.avatar_path and p == AVATARS[0])), on_click=lambda e, path=p: self._on_avatar(path)) for p in AVATARS], wrap=True, spacing=4, run_spacing=4, alignment=ft.MainAxisAlignment.CENTER)
         slider = ft.Slider(min=0.85, max=1.3, divisions=9, value=T.scale(), label="{value}×", active_color=T.VERDE, thumb_color=T.INK)
         slider.on_change_end = self._on_font_end
         topo = card(ft.Column([avatar(u.avatar_path, 110), txt(u.name or "Sem nome", 30, titulo=True), txt("Seus dados ficam só no seu celular.", 12, T.INK, leve=True)], horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=2), bg=T.VERDE_CLARO, radius=28)
-        self._put([topo, section_title("ESCOLHE SUA CARINHA"), card(escolhas, padding=10), section_title("COMO A GENTE TE CHAMA?"), nome, section_title("PREFERÊNCIAS"), card(ft.Column([ft.Row([txt("Avisar na hora do remédio", 14, bold=True, expand=True), ft.Switch(value=u.notifications_enabled, on_change=self._on_notif_change, active_color=T.VERDE)]), txt("Tamanho das letras", 14, bold=True), slider], spacing=4)), card(ft.Row([mascot("feliz", 90), ft.Column([txt("Tomô? v0.4", 20, titulo=True), txt("Copyright © 2026 Tomô?", 12, T.INK, leve=True)], spacing=2, expand=True)], vertical_alignment=ft.CrossAxisAlignment.CENTER), bg=T.AMARELO, radius=24), ft.Container(height=8)])
+        self._put([
+            topo,
+            section_title("SUA FOTO OU CARINHA"),
+            avatar_picker(u.avatar_path, self._on_avatar, self._escolher_foto, self._remover_foto),
+            section_title("COMO A GENTE TE CHAMA?"), nome,
+            section_title("PREFERÊNCIAS"),
+            card(ft.Column([ft.Row([txt("Avisar na hora do remédio", 14, bold=True, expand=True), ft.Switch(value=u.notifications_enabled, on_change=self._on_notif_change, active_color=T.VERDE)]), txt("Tamanho das letras", 14, bold=True), slider], spacing=4)),
+            card(ft.Row([mascot("feliz", 90), ft.Column([txt("Tomô? v0.5", 20, titulo=True), txt("Copyright © 2026 Tomô?", 12, T.INK, leve=True)], spacing=2, expand=True)], vertical_alignment=ft.CrossAxisAlignment.CENTER), bg=T.AMARELO, radius=24),
+            ft.Container(height=8),
+        ])
 
     def _on_name_change(self, e) -> None:
         novo = (e.control.value or "").strip()
@@ -617,13 +709,37 @@ class TomoApp:
             self.user.name = novo; self.db.update_user(self.user)
 
     def _on_avatar(self, path: str) -> None:
+        remove_profile_photo(self.user.avatar_path)      # escolheu carinha: apaga a foto antiga
         self.user.avatar_path = path; self.db.update_user(self.user); self._show_profile()
+
+    async def _escolher_foto(self, e=None) -> None:
+        try:
+            arquivos = await self.file_picker.pick_files(
+                dialog_title="Escolha sua foto", file_type=ft.FilePickerFileType.IMAGE,
+                with_data=True, compression_quality=60)
+            if not arquivos:
+                return
+            f = arquivos[0]
+            dados = f.bytes or (Path(f.path).read_bytes() if f.path else None)
+            if not dados:
+                snack(self.page, "Não consegui abrir essa foto. Tenta outra?", T.VERMELHO)
+                return
+            self.user.avatar_path = save_profile_photo(dados)
+            self.db.update_user(self.user)
+            snack(self.page, "Ficou linda! Foto salva.", T.VERDE)
+            self._show_profile()
+        except Exception as ex:
+            print(f"[foto] erro: {ex!r}")
+            snack(self.page, "Não consegui pegar a foto. Libera o acesso às fotos nos Ajustes?", T.VERMELHO)
+
+    def _remover_foto(self, e=None) -> None:
+        self._on_avatar(AVATARS[0])
 
     def _on_notif_change(self, e) -> None:
         self.user.notifications_enabled = bool(e.control.value); self.db.update_user(self.user)
         async def _do():
             if self.user.notifications_enabled: await self._iniciar_notificacoes()
-            else: await self._cancelar_todas_notificacoes()
+            else: await self._resync_notificacoes()      # desligado: só cancela tudo
         self.page.run_task(_do)
 
     def _on_font_end(self, e) -> None:

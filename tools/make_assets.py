@@ -255,11 +255,158 @@ def make_app_icon():
         f'<g transform="translate(96 40) scale(1.6)">{inner}</g>')
 
 
+# ------------------------------------------------------------------ avatares extras (7–31)
+SKINS = {  # (pele, sombra)
+    "clara": ("#F6D2B0", "#DDAF86"), "bege": ("#E8B48A", "#CC9468"), "parda": ("#C98B5E", "#A96F46"),
+    "morena": ("#A8693F", "#8A5230"), "negra": ("#7A4A32", "#5E3622"), "retinta": ("#5B3524", "#432514"),
+}
+HAIR = {"preto": "#1E1412", "castanho": "#6B3F22", "ruivo": "#C2562B", "loiro": "#E8C25A",
+        "grisalho": "#D5D5E0", "azul": "#3B6BFF", "rosa": "#FF6FA3"}
+
+
+def _hair(style, c):
+    """(atrás do rosto, na frente do rosto)"""
+    f = lambda d: f'<path d="{d}" fill="{c}"/>'
+    if style == "curto":
+        return "", f("M56 92 Q52 42 100 40 Q148 42 144 92 Q132 66 100 68 Q68 66 56 92Z")
+    if style == "topete":
+        return "", f("M54 94 Q44 44 96 38 Q148 34 146 94 Q134 62 100 62 Q70 62 54 94Z") + \
+            f'<circle cx="112" cy="46" r="17" fill="{c}"/>'
+    if style == "crespo":
+        back = "".join(f'<circle cx="{x}" cy="{y}" r="{r}" fill="{c}"/>' for x, y, r in
+                       [(50, 98, 22), (50, 66, 28), (74, 40, 30), (104, 30, 32), (132, 40, 30),
+                        (152, 66, 28), (152, 98, 22), (100, 52, 34)])
+        return back, "".join(f'<circle cx="{x}" cy="{y}" r="13" fill="{c}"/>' for x in (76, 100, 124) for y in (60,))
+    if style == "liso_longo":
+        return f(f"M50 96 Q48 34 100 34 Q152 34 150 96 L160 182 L40 182Z"), \
+            f("M56 92 Q60 52 100 52 Q140 52 144 92 Q124 64 100 70 Q76 62 56 92Z")
+    if style == "ondulado":
+        return f("M48 96 Q44 34 100 34 Q156 34 152 96 Q166 130 150 162 Q136 152 132 126 L68 126 Q64 152 50 162 Q34 130 48 96Z"), \
+            f("M56 94 Q60 52 100 50 Q140 52 144 94 Q126 70 100 74 Q74 70 56 94Z")
+    if style == "coque":
+        return f'<circle cx="100" cy="34" r="17" fill="{c}"/>', f("M54 94 Q50 44 100 42 Q150 44 146 94 Q130 64 100 66 Q70 64 54 94Z")
+    if style == "trancas":
+        b = ""
+        for sd in (-1, 1):
+            x = 100 + sd * 50
+            b += "".join(f'<ellipse cx="{x}" cy="{116 + i * 17}" rx="9" ry="11" fill="{c}"/>' for i in range(4))
+            b += f'<circle cx="{x}" cy="{186 - 4}" r="5" fill="{AMARELO}"/>'
+        return b, f("M54 94 Q50 42 100 40 Q150 42 146 94 Q130 66 100 68 Q70 66 54 94Z") + \
+            f'<path d="M100 42 L100 68" stroke="{INK}" stroke-width="2" opacity=".4"/>'
+    if style == "dread":
+        b = "".join(f'<rect x="{x}" y="{y}" width="11" height="{h}" rx="5.5" fill="{c}"/>'
+                    for x, y, h in [(42, 82, 66), (56, 70, 82), (134, 70, 82), (148, 82, 66), (70, 56, 40), (120, 56, 40)])
+        return b, f("M54 94 Q50 40 100 38 Q150 40 146 94 Q130 62 100 64 Q70 62 54 94Z")
+    if style == "careca":
+        return "", f'<path d="M78 62 Q92 52 108 54" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" opacity=".45"/>'
+    if style == "cacheado":
+        back = "".join(f'<circle cx="{x}" cy="{y}" r="{r}" fill="{c}"/>' for x, y, r in
+                       [(56, 100, 22), (60, 70, 24), (82, 48, 26), (112, 46, 26), (140, 68, 24),
+                        (146, 100, 22), (100, 40, 22), (70, 120, 14), (130, 120, 14)])
+        return back, "".join(f'<circle cx="{x}" cy="{y}" r="{r}" fill="{c}"/>' for x, y, r in [(74, 62, 15), (96, 56, 16), (120, 60, 15)])
+    return "", ""
+
+
+def _acc(name, skin_dark, hair_c):
+    if name == "oculos":
+        return (f'<circle cx="84" cy="100" r="13" fill="none" stroke="{INK}" stroke-width="3.5"/>'
+                f'<circle cx="116" cy="100" r="13" fill="none" stroke="{INK}" stroke-width="3.5"/>'
+                f'<path d="M97 100 H103" stroke="{INK}" stroke-width="3.5"/>')
+    if name == "oculos_q":
+        return (f'<rect x="69" y="89" width="28" height="22" rx="6" fill="none" stroke="{ROSA}" stroke-width="4"/>'
+                f'<rect x="103" y="89" width="28" height="22" rx="6" fill="none" stroke="{ROSA}" stroke-width="4"/>'
+                f'<path d="M97 98 H103" stroke="{ROSA}" stroke-width="4"/>')
+    if name == "barba":
+        return (f'<path d="M60 104 Q60 152 100 152 Q140 152 140 104 Q130 132 100 132 Q70 132 60 104Z" fill="{hair_c}"/>')
+    if name == "bigode":
+        return f'<path d="M80 114 Q100 106 120 114 Q100 124 80 114Z" fill="{hair_c}" stroke="{INK}" stroke-width="1.5"/>'
+    if name == "brincos":
+        return (f'<circle cx="56" cy="122" r="6" fill="{AMARELO}" stroke="{INK}" stroke-width="2.5"/>'
+                f'<circle cx="144" cy="122" r="6" fill="{AMARELO}" stroke="{INK}" stroke-width="2.5"/>')
+    if name == "sardas":
+        return "".join(f'<circle cx="{x}" cy="{y}" r="2" fill="{skin_dark}"/>' for x, y in
+                       [(72, 108), (80, 112), (68, 114), (128, 108), (120, 112), (132, 114)])
+    if name == "flor":
+        pet = "".join(f'<ellipse cx="0" cy="-10" rx="7" ry="11" fill="{ROSA}" stroke="{INK}" stroke-width="2.5" transform="rotate({a})"/>'
+                      for a in (0, 72, 144, 216, 288))
+        return f'<g transform="translate(142 62)">{pet}<circle r="4" fill="{AMARELO}"/></g>'
+    return ""
+
+
+def avatar2(skin, hair_style, hair_color, bg, shirt, acc=(), wrap=None):
+    sk, sd = SKINS[skin]
+    hc = HAIR.get(hair_color, hair_color)
+    back, front = _hair(hair_style, hc)
+    extra = "".join(_acc(a, sd, hc) for a in acc)
+    if wrap:  # hijab: lenço envolvendo o rosto
+        back = f'<path d="M42 102 Q38 28 100 26 Q162 28 158 102 L164 184 L36 184Z" fill="{wrap}" stroke="{INK}" stroke-width="3"/>'
+        front = (f'<path d="M58 98 Q54 50 100 48 Q146 50 142 98 Q140 64 100 66 Q60 64 58 98Z" fill="{wrap}"/>'
+                 f'<path d="M64 78 Q100 56 136 78" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity=".7"/>')
+    return avatar(sk, sd, bg, shirt, back, front, extra)
+
+
+ROSA_CL, VERDE_CL, ROXO_CL, LAR_CL = "#FFD3E0", "#C8F2DA", "#D9C7FF", "#FFD2A8"
+EXTRA_AVATARS = [  # (pele, cabelo, cor, fundo, camisa, acessórios, lenço)
+    ("retinta", "crespo", "preto", AMARELO, ROSA, ("brincos",), None),
+    ("parda", "liso_longo", "castanho", CEU, AZUL, ("oculos",), None),
+    ("clara", "ondulado", "ruivo", ROSA_CL, VERDE, ("sardas",), None),
+    ("negra", "careca", "preto", LAR_CL, ROXO, ("barba",), None),
+    ("morena", "coque", "preto", VERDE_CL, AMARELO, ("flor",), None),
+    ("clara", "curto", "loiro", ROXO_CL, AZUL, ("oculos_q",), None),
+    ("parda", "topete", "preto", CEU, LARANJA, ("bigode",), None),
+    ("retinta", "trancas", "preto", AMARELO, VERDE, (), None),
+    ("clara", "cacheado", "grisalho", ROSA_CL, ROXO, ("oculos",), None),
+    ("morena", "curto", "preto", VERDE_CL, "#FFFFFF", (), ROXO),
+    ("negra", "dread", "preto", LARANJA, AZUL, (), None),
+    ("clara", "careca", "grisalho", CEU, VERDE_ESC, ("bigode", "oculos"), None),
+    ("parda", "liso_longo", "azul", ROXO_CL, ROSA, ("brincos",), None),
+    ("morena", "crespo", "castanho", AMARELO, AZUL, ("barba",), None),
+    ("clara", "liso_longo", "loiro", CEU, ROSA, ("flor",), None),
+    ("negra", "curto", "grisalho", ROSA_CL, LARANJA, ("barba", "oculos"), None),
+    ("parda", "ondulado", "preto", VERDE_CL, ROXO, ("sardas",), None),
+    ("retinta", "coque", "preto", AMARELO, VERDE, ("oculos_q", "brincos"), None),
+    ("clara", "cacheado", "ruivo", LAR_CL, AZUL, (), None),
+    ("morena", "topete", "castanho", CEU, ROSA, ("barba",), None),
+    ("parda", "curto", "rosa", ROXO_CL, AMARELO, ("brincos",), None),
+    ("negra", "careca", "preto", ROSA_CL, VERDE, ("oculos",), None),
+    ("clara", "careca", "ruivo", VERDE_CL, LARANJA, ("barba",), None),
+]
+
+
+def make_extra_avatars():
+    for i, (sk, st, hc, bg, sh, acc, wrap) in enumerate(EXTRA_AVATARS, start=7):
+        yield f"avatar_{i}", avatar2(sk, st, hc, bg, sh, acc, wrap)
+    # o próprio Tomô como avatar
+    n = 7 + len(EXTRA_AVATARS)
+    yield f"avatar_{n}", svg(200, 200,
+        f'<clipPath id="c"><circle cx="100" cy="100" r="98"/></clipPath><circle cx="100" cy="100" r="100" fill="{AMARELO}"/>'
+        f'<g clip-path="url(#c)"><g transform="translate(34 14) scale(.66)">{mascot_inner("feliz")}</g></g>'
+        f'<circle cx="100" cy="100" r="97" fill="none" stroke="{INK}" stroke-width="5"/>')
+
+
+def make_icons_app():
+    """Ícones do app (iOS exige PNG quadrado, opaco, 1024x1024). Salva SVG; o PNG sai do export."""
+    inner = mascot_inner("feliz")
+
+    def build(scale, cy):
+        s = scale
+        return svg(1024, 1024,
+            f'<rect width="1024" height="1024" fill="{AMARELO}"/>'
+            f'<circle cx="512" cy="512" r="400" fill="{CREME}"/>'
+            f'<g transform="translate({512 - 100 * s:.1f} {cy - 150 * s:.1f}) scale({s})">{inner}</g>')
+    yield "icon_ios", build(1.95, 520)
+    yield "icon_android", build(1.55, 520)      # mais folga: o Android recorta as bordas
+
+
 def main() -> None:
     for name in ("feliz", "pergunta", "comemora", "dorme"):
         write(f"images/mascote/{name}.svg", svg(200, 300, mascot_inner(name)))
     for name, s in make_avatars():
         write(f"images/avatars/{name}.svg", s)
+    for name, s in make_extra_avatars():
+        write(f"images/avatars/{name}.svg", s)
+    for name, s in make_icons_app():
+        write(f"images/{name}.svg", s)
     for name, s in make_icons():
         write(f"icons/{name}.svg", s)
     for name, s in list(make_patterns()) + list(make_app_icon()):

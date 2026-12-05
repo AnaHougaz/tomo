@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import os
+import time
+from pathlib import Path
 from typing import Callable
 
 import flet as ft
@@ -13,8 +15,10 @@ _FIT = getattr(ft, "BoxFit", None) or getattr(ft, "ImageFit")
 
 ICON_KEYS = {"redondo", "capsula", "gotas", "sol", "lua", "xarope", "coracao", "folha"}
 LEGACY_ICONS = {"💊": "capsula", "🌞": "sol", "🌙": "lua", "💧": "gotas", "❤️": "coracao"}
-AVATARS = [f"/images/avatars/avatar_{i}.svg" for i in range(1, 7)]
+N_AVATARS = 31
+AVATARS = [f"/images/avatars/avatar_{i}.svg" for i in range(1, N_AVATARS + 1)]
 DEFAULT_AVATAR = AVATARS[0]
+PHOTO_PREFIX = "file:"          # avatar_path de foto = "file:foto_perfil_123.jpg" (nome, não caminho)
 
 
 # ---------------- texto ----------------
@@ -111,20 +115,101 @@ def mascot(mood: str = "feliz", height: float = 140) -> ft.Image:
     return image(f"/images/mascote/{mood}.svg", height=height, width=height * 200 / 300)
 
 
+# ---------------- foto de perfil ----------------
+def storage_dir() -> Path:
+    """Pasta de dados do app (no iPhone/Android o Flet informa em FLET_APP_STORAGE_DATA)."""
+    base = os.getenv("FLET_APP_STORAGE_DATA")
+    p = Path(base) if base else Path(__file__).resolve().parents[1] / "storage" / "data"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def photo_file(path: str | None) -> Path | None:
+    """Se `path` é uma foto do usuário e o arquivo existe, devolve o Path; senão None."""
+    if not path:
+        return None
+    if path.startswith(PHOTO_PREFIX):
+        f = storage_dir() / path[len(PHOTO_PREFIX):]
+    elif not path.startswith("/images/"):
+        f = Path(path)
+    else:
+        return None
+    return f if f.is_file() else None
+
+
+def save_profile_photo(data: bytes) -> str:
+    """Grava a foto na pasta do app e devolve o valor para `User.avatar_path`."""
+    d = storage_dir()
+    for old in d.glob("foto_perfil_*"):
+        try:
+            old.unlink()
+        except OSError:
+            pass
+    nome = f"foto_perfil_{int(time.time())}.jpg"
+    (d / nome).write_bytes(data)
+    return PHOTO_PREFIX + nome
+
+
+def remove_profile_photo(path: str | None) -> None:
+    f = photo_file(path)
+    if f and path and path.startswith(PHOTO_PREFIX):
+        try:
+            f.unlink()
+        except OSError:
+            pass
+
+
+_photo_cache: dict[str, bytes] = {}
+
+
+def _photo_bytes(f: Path) -> bytes:
+    key = f"{f}:{f.stat().st_mtime_ns}"
+    if key not in _photo_cache:
+        _photo_cache.clear()
+        _photo_cache[key] = f.read_bytes()
+    return _photo_cache[key]
+
+
 def avatar_src(path: str | None) -> str:
-    if path and (path.startswith("/images/") or os.path.isfile(path)):
-        return path
-    return DEFAULT_AVATAR
+    return path if path and path.startswith("/images/") else DEFAULT_AVATAR
 
 
 def avatar(path: str | None, size: float = 56, selected: bool = False,
            on_click: Callable | None = None) -> ft.Container:
+    foto = photo_file(path)
+    if foto is not None:
+        conteudo: ft.Control = ft.Container(
+            content=ft.Image(src=_photo_bytes(foto), width=size, height=size, fit=_FIT.COVER),
+            width=size, height=size, border_radius=size / 2,
+            clip_behavior=ft.ClipBehavior.ANTI_ALIAS, border=border(max(3, size / 22)),
+        )
+    else:
+        conteudo = image(avatar_src(path), size, size)
     return ft.Container(
-        content=image(avatar_src(path), size, size),
+        content=conteudo,
         width=size + 8, height=size + 8, border_radius=(size + 8) / 2,
         border=border(4, T.AZUL) if selected else None,
         alignment=ft.Alignment(0, 0), on_click=on_click,
     )
+
+
+def avatar_picker(current: str | None, on_pick: Callable[[str], None],
+                  on_photo: Callable | None = None, on_remove_photo: Callable | None = None) -> ft.Control:
+    """Grade com os 31 avatares + botão de foto. Use no perfil e na boas-vindas."""
+    tem_foto = photo_file(current) is not None
+    linhas: list[ft.Control] = []
+    if on_photo:
+        botoes = [big_button("Tirar/escolher foto", on_photo, T.AMARELO, T.INK, ft.Icons.PHOTO_CAMERA_ROUNDED,
+                             expand=True)]
+        if tem_foto and on_remove_photo:
+            botoes.append(round_btn(ft.Icons.DELETE_OUTLINE_ROUNDED, on_remove_photo, T.BRANCO, 48))
+        linhas.append(ft.Row(botoes, spacing=10))
+        linhas.append(txt("ou escolhe uma carinha:", 12, T.CINZA, bold=True))
+    linhas.append(card(ft.Row([
+        avatar(p, 50, selected=(not tem_foto and (current == p or (not current and p == AVATARS[0]))),
+               on_click=lambda e, path=p: on_pick(path)) for p in AVATARS
+    ], wrap=True, spacing=4, run_spacing=4, alignment=ft.MainAxisAlignment.CENTER), padding=10))
+    return ft.Column(linhas, spacing=10)
 
 
 def med_icon(med: Medication, size: float = 52) -> ft.Container:
