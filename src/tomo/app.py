@@ -16,6 +16,9 @@ from tomo.models.medication import DoseConfirmation, Medication
 from tomo.models.user import User
 from tomo.screens import MyMedicationsScreen, NewMedicationScreen, OnboardingScreen
 from tomo.services.database import Database
+from tomo.services.notification_actions import (
+    ACTION_SNOOZE_5, ACTION_SNOOZE_10, ACTION_TAKEN, build_payload,
+    parse_payload, snooze_minutes, snooze_notification_id)
 from tomo.services.schedule import (current_streak, day_statuses, day_summary,
                                     doses_for_date)
 
@@ -59,7 +62,9 @@ class TomoApp:
     def build(self, page: ft.Page) -> None:
         self.page = page
         # precisa ser criado com a página já existindo, para se registrar nela
-        self.notifications = ftn.Notifications()
+        self.notifications = ftn.Notifications(
+            on_action=self._on_notification_action,
+            on_tap=self._on_notification_tap)
         page.title = "Tomô?"
         page.theme_mode = ft.ThemeMode.LIGHT
         page.bgcolor = T.CREME
@@ -161,16 +166,38 @@ class TomoApp:
             audio_attributes_usage=ftn.AndroidAudioAttributesUsage.ALARM,
             vibration_pattern=[0, 800, 500, 800]))
 
+    def _acoes_notificacao(self):
+        """Botões da notificação, tocáveis direto na tela bloqueada.
+
+        foreground=True de propósito: tocar no botão traz o app para a frente
+        (no Android, o alarme em tela cheia já mostra sobre a tela bloqueada),
+        e é isso que garante que o reagendamento rode na hora. Com
+        foreground=False, o Flet só entrega o toque na próxima abertura do
+        app — tarde demais para um lembrete de remédio.
+        """
+        return [
+            ftn.NotificationAction(id=ACTION_SNOOZE_5, title="Adiar 5 min",
+                                   foreground=True, cancel_notification=True),
+            ftn.NotificationAction(id=ACTION_SNOOZE_10, title="Adiar 10 min",
+                                   foreground=True, cancel_notification=True),
+            ftn.NotificationAction(id=ACTION_TAKEN, title="Tomei",
+                                   foreground=True, cancel_notification=True),
+        ]
+
     def _opcoes_notificacao(self):
         mascote = (ftn.AndroidBytesBitmap(data=MASCOTE.read_bytes())
                    if MASCOTE.exists() else None)
-        return ftn.NotificationOptions(android=ftn.AndroidOptions(
-            channel=CANAL_ALARME,
-            category=ftn.AndroidCategory.ALARM,
-            visibility=ftn.AndroidVisibility.PUBLIC,  # aparece na tela bloqueada
-            full_screen_intent=True,
-            additional_flags=ftn.AndroidFlag.INSISTENT,  # toca até a pessoa agir
-            large_icon=mascote))
+        return ftn.NotificationOptions(
+            android=ftn.AndroidOptions(
+                channel=CANAL_ALARME,
+                category=ftn.AndroidCategory.ALARM,
+                visibility=ftn.AndroidVisibility.PUBLIC,  # aparece na tela bloqueada
+                full_screen_intent=True,
+                additional_flags=ftn.AndroidFlag.INSISTENT,  # toca até a pessoa agir
+                large_icon=mascote),
+            ios=ftn.DarwinOptions(
+                interruption_level=ftn.DarwinInterruptionLevel.ACTIVE,
+                present_banner=True, present_list=True, present_sound=True))
 
     async def _agendar_medicamento(self, med: Medication) -> None:
         if (self.page.web or not self.user.notifications_enabled
@@ -187,7 +214,8 @@ class TomoApp:
                     id=med.id * 1000 + idx, when=quando, title=NOTIF_TITLE,
                     body=f"Tá na hora do seu {med.name}"
                          + (f" ({med.dosage})" if med.dosage else "") + ".",
-                    payload=f"med:{med.id}", schedule_mode=modo,
+                    payload=build_payload(med.id, quando), schedule_mode=modo,
+                    actions=self._acoes_notificacao(),
                     options=self._opcoes_notificacao())
         except Exception as e:
             print(f"[notificações] erro {med.name}: {e!r}")
@@ -198,9 +226,74 @@ class TomoApp:
 
     async def _cancelar_notificacoes_medicamento(self, med: Medication) -> None:
         if self.page.web: return
-        for idx in [*range(10), 999]:  # 999 = lembrete adiado
-            try: await self.notifications.cancel(med.id * 1000 + idx)
+        ids = [med.id * 1000 + idx for idx in range(10)]
+        ids.append(snooze_notification_id(med.id))  # lembrete adiado
+        for notif_id in ids:
+            try: await self.notifications.cancel(notif_id)
             except Exception: pass
+
+    def _med_por_id(self, med_id: int | None) -> Medication | None:
+        if med_id is None or not self.user:
+            return None
+        for med in self.db.list_medications(self.user.id, only_active=False):
+            if med.id == med_id:
+                return med
+        return None
+
+    async def _agendar_adiamento(self, med: Medication, minutos: int,
+                                  scheduled_at: datetime | None = None,
+                                  snooze_count: int = 0) -> None:
+        """Reagenda o lembrete para daqui a `minutos`, com os botões de novo."""
+        if self.page.web or not med.notifications_enabled:
+            return
+        try:
+            await self.notifications.schedule(
+                id=snooze_notification_id(med.id),
+                when=timedelta(minutes=minutos),
+                title=NOTIF_TITLE,
+                body=f"Tá na hora do seu {med.name} (adiado)",
+                payload=build_payload(med.id, scheduled_at or datetime.now(),
+                                      snooze_count + 1),
+                schedule_mode=await self._modo_agendamento(),
+                actions=self._acoes_notificacao(),
+                options=self._opcoes_notificacao(),
+            )
+        except Exception as e:
+            print(f"[notificações] erro ao adiar: {e!r}")
+
+    def _on_notification_tap(self, e) -> None:
+        if self.user:
+            self._tab_change(0)
+
+    async def _on_notification_action(self, e) -> None:
+        """Toque num botão da notificação (inclusive na tela bloqueada)."""
+        try:
+            info = parse_payload(e.payload)
+            med = self._med_por_id(info["med_id"])
+            if med is None:
+                return
+            scheduled_at = info["scheduled_at"] or datetime.now()
+            minutos = snooze_minutes(e.action_id)
+            if minutos is not None:
+                if e.id is not None:  # para o som insistente do alarme atual
+                    try: await self.notifications.cancel(e.id)
+                    except Exception: pass
+                await self._agendar_adiamento(med, minutos, scheduled_at,
+                                              info["snooze_count"])
+                snack(self.page, f"Lembrete adiado por {minutos} minutos!", T.AMARELO)
+            elif e.action_id == ACTION_TAKEN:
+                self.db.confirm_dose(med.id, scheduled_at)
+                for notif_id in (e.id, snooze_notification_id(med.id)):
+                    if notif_id is not None:
+                        try: await self.notifications.cancel(notif_id)
+                        except Exception: pass
+                snack(self.page, self._pick(ACERTOS), T.VERDE)
+            else:
+                return
+            if self.user:
+                self._tab_change(0)
+        except Exception as ex:
+            print(f"[notificações] erro na ação {getattr(e, 'action_id', '?')}: {ex!r}")
 
     # ======================================================== navegação
     def _tab_change(self, i: int) -> None:
@@ -339,21 +432,7 @@ class TomoApp:
 
     def _adiar(self, med: Medication, sched: datetime, after) -> None:
         snack(self.page, "Lembrete adiado por 5 minutos!", T.AMARELO)
-        async def _agendar_adiado():
-            if self.page.web or not med.notifications_enabled: return
-            try:
-                await self.notifications.schedule(
-                    id=med.id * 1000 + 999,
-                    when=timedelta(minutes=5),
-                    title=NOTIF_TITLE,
-                    body=f"Tá na hora do seu {med.name} (adiado)",
-                    payload=f"med:{med.id}",
-                    schedule_mode=await self._modo_agendamento(),
-                    options=self._opcoes_notificacao(),
-                )
-            except Exception as e:
-                print(f"[notificações] erro ao adiar: {e!r}")
-        self.page.run_task(_agendar_adiado)
+        self.page.run_task(self._agendar_adiamento, med, 5, sched)
         after()
 
     # ======================================================== INÍCIO
