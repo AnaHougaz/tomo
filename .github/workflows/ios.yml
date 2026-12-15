@@ -1,8 +1,7 @@
 # Gera o app do iPhone SEM assinatura (não precisa de conta paga da Apple).
-# Depois você assina e instala no iPhone com o iloader, usando seu Apple ID.
+# Depois você assina e instala no iPhone com o iLoader, usando seu Apple ID.
 #
-# Salve este arquivo em:  .github/workflows/ios.yml
-# Para rodar: aba Actions > "Build iOS (sem assinatura)" > Run workflow
+# Para rodar: aba Actions > "Build iOS (sem assinatura)" > Run workflow (branch: ios)
 name: Build iOS (sem assinatura)
 
 on:
@@ -10,7 +9,7 @@ on:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
       - name: Baixar o código
@@ -24,26 +23,42 @@ jobs:
       - name: Instalar Rosetta (algumas ferramentas do Flutter pedem)
         run: sudo softwareupdate --install-rosetta --agree-to-license || true
 
-      - name: Instalar Flet
-        run: pip install "flet[all]"
+      - name: Instalar Flet e dependências
+        run: |
+          python -m pip install --upgrade pip
+          pip install "flet[all]" flet-notifications
+
+      - name: Preparar estrutura para o Flet Build
+        run: |
+          if [ -f pyproject.toml ] && [ ! -f src/pyproject.toml ]; then
+            cp pyproject.toml src/pyproject.toml
+          fi
+          if [ -d src/tomo/assets ] && [ ! -e src/assets ]; then
+            cp -R src/tomo/assets src/assets
+          fi
 
       - name: Gerar o app iOS
-        run: flet build ipa --yes
+        run: flet build ipa src --yes
 
       - name: Montar o .ipa a partir do .xcarchive
         run: |
-          ARCHIVE=$(find . -name "*.xcarchive" -type d | head -n 1)
-          echo "Archive: $ARCHIVE"
-          if [ -z "$ARCHIVE" ]; then
-            echo "Nenhum .xcarchive encontrado. Conteúdo de build/:"
-            find build -maxdepth 4 | head -n 80
-            exit 1
+          IPA_PRONTO=$(find build -name "*.ipa" | head -n 1)
+          if [ -n "$IPA_PRONTO" ]; then
+            cp "$IPA_PRONTO" Tomo.ipa
+          else
+            ARCHIVE=$(find . -name "*.xcarchive" -type d | head -n 1)
+            echo "Archive: $ARCHIVE"
+            if [ -z "$ARCHIVE" ]; then
+              echo "Nenhum .xcarchive encontrado. Conteúdo de build/:"
+              find build -maxdepth 4 | head -n 80
+              exit 1
+            fi
+            APP=$(find "$ARCHIVE/Products/Applications" -maxdepth 1 -name "*.app" | head -n 1)
+            echo "App: $APP"
+            mkdir -p Payload
+            cp -R "$APP" Payload/
+            zip -qry Tomo.ipa Payload
           fi
-          APP=$(find "$ARCHIVE/Products/Applications" -maxdepth 1 -name "*.app" | head -n 1)
-          echo "App: $APP"
-          mkdir -p Payload
-          cp -R "$APP" Payload/
-          zip -qry Tomo.ipa Payload
           ls -lh Tomo.ipa
 
       - name: Guardar o .ipa para download
