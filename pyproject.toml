@@ -1,7 +1,7 @@
 [project]
 name = "tomo"
-version = "0.2.0"
-description = "Tomô? — Lembretes de medicamentos com carinho"
+version = "0.3.0"
+description = "Tomô? — Lembretes de saúde e medicamentos com carinho"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -10,6 +10,7 @@ keywords = ["saúde", "medicamentos", "lembretes", "acessibilidade"]
 dependencies = [
     "flet>=1.1.4",
     "flet-notifications>=0.1.0",
+    "flet-audio>=0.1.0",
 ]
 
 [project.optional-dependencies]
@@ -45,9 +46,11 @@ path = "src"
 module = "main"
 
 [tool.flet.android]
+res_dir = "android_res"
 package = "com.tomo.app"
 
 [tool.flet.android.permission]
+"android.permission.USE_FULL_SCREEN_INTENT" = true
 "android.permission.POST_NOTIFICATIONS" = true
 "android.permission.SCHEDULE_EXACT_ALARM" = true
 "android.permission.RECEIVE_BOOT_COMPLETED" = true

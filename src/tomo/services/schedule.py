@@ -1,26 +1,31 @@
-"""Cálculo de doses esperadas por dia."""
+"""Cálculo de doses e rotinas esperadas por dia."""
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
 
 from tomo.models.medication import DoseConfirmation, Medication
+from tomo.models.routine import RoutineCompletion, RoutineExam
 
 
 def doses_for_date(medications: list[Medication], day: date) -> list[tuple[Medication, datetime]]:
     result: list[tuple[Medication, datetime]] = []
     for med in medications:
-        if not med.active: continue
-        
-        # Verifica se o remédio deve ser tomado neste dia da semana
+        if not med.active:
+            continue
+
         if med.repeat_days == "none":
-            if day != med.created_at.date(): continue
+            if day != med.created_at.date():
+                continue
         elif med.repeat_days == "weekdays":
-            if day.weekday() >= 5: continue
+            if day.weekday() >= 5:
+                continue
         elif med.repeat_days == "weekends":
-            if day.weekday() < 5: continue
+            if day.weekday() < 5:
+                continue
         elif med.repeat_days != "all":
             days = med.repeat_days.split(",")
-            if str(day.weekday()) not in days: continue
+            if str(day.weekday()) not in days:
+                continue
 
         try:
             h, m = map(int, med.time_str.split(":"))
@@ -28,8 +33,47 @@ def doses_for_date(medications: list[Medication], day: date) -> list[tuple[Medic
             result.append((med, sched))
         except Exception:
             continue
-            
+
     result.sort(key=lambda item: item[1])
+    return result
+
+
+def routines_for_date(
+    routines: list[RoutineExam],
+    completions: list[RoutineCompletion],
+    day: date,
+) -> list[tuple[RoutineExam, bool]]:
+    """Retorna [(RoutineExam, concluido_nesta_data)] para o dia escolhido."""
+    by_id = {r.id: r for r in routines}
+    result: list[tuple[RoutineExam, bool]] = []
+    seen_ids: set[int] = set()
+
+    # 1. Já concluídos nesta data (histórico)
+    for c in completions:
+        if c.scheduled_date == day and c.routine_id in by_id and c.routine_id not in seen_ids:
+            result.append((by_id[c.routine_id], True))
+            seen_ids.add(c.routine_id)
+
+    # 2. Agendados nesta data ou projeção futura recorrente
+    for r in routines:
+        if not r.active or r.id in seen_ids:
+            continue
+        if day == r.next_date:
+            result.append((r, False))
+            seen_ids.add(r.id)
+        elif day > r.next_date and r.repeat_unit != "none" and r.repeat_value > 0:
+            curr = r.next_date
+            for _ in range(120):
+                nxt = r.proxima_data(curr)
+                if not nxt or nxt > day:
+                    break
+                if nxt == day:
+                    result.append((r, False))
+                    seen_ids.add(r.id)
+                    break
+                curr = nxt
+
+    result.sort(key=lambda item: item[0].time_str)
     return result
 
 
@@ -40,16 +84,28 @@ def day_summary(medications: list[Medication], confirmations: list[DoseConfirmat
     for med, scheduled in expected:
         conf = by_key.get((med.id, scheduled))
         status = conf.status if conf else "pending"
-        if status == "confirmed": confirmed += 1
-        elif status == "skipped": skipped += 1
-        else: pending += 1
+        if status == "confirmed":
+            confirmed += 1
+        elif status == "skipped":
+            skipped += 1
+        else:
+            pending += 1
     return {
-        "total": len(expected), "confirmed": confirmed, "pending": pending,
-        "skipped": skipped, "progress": confirmed / len(expected) if expected else 0.0,
+        "total": len(expected),
+        "confirmed": confirmed,
+        "pending": pending,
+        "skipped": skipped,
+        "progress": confirmed / len(expected) if expected else 0.0,
     }
 
 
-def day_statuses(medications: list[Medication], confirmations: list[DoseConfirmation], days: list[date], now: datetime | None = None, since: date | None = None) -> dict[date, str]:
+def day_statuses(
+    medications: list[Medication],
+    confirmations: list[DoseConfirmation],
+    days: list[date],
+    now: datetime | None = None,
+    since: date | None = None,
+) -> dict[date, str]:
     now = now or datetime.now()
     by_key = {(c.medication_id, c.scheduled_at): c for c in confirmations}
     out: dict[date, str] = {}
@@ -59,11 +115,16 @@ def day_statuses(medications: list[Medication], confirmations: list[DoseConfirma
             out[d] = "none"
             continue
         done = sum(1 for m, s in doses if (c := by_key.get((m.id, s))) and c.status == "confirmed")
-        if done == len(doses): out[d] = "full"
-        elif d > now.date(): out[d] = "future"
-        elif done > 0: out[d] = "partial"
-        elif d == now.date() and any(s > now for _, s in doses): out[d] = "pending"
-        else: out[d] = "missed"
+        if done == len(doses):
+            out[d] = "full"
+        elif d > now.date():
+            out[d] = "future"
+        elif done > 0:
+            out[d] = "partial"
+        elif d == now.date() and any(s > now for _, s in doses):
+            out[d] = "pending"
+        else:
+            out[d] = "missed"
     return out
 
 
