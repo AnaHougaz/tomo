@@ -1,7 +1,7 @@
-"""Sistema de gamificação do Tomô?: barra superior, modal com confetes/fogos e troféus."""
+"""Sistema de gamificação do Tomô?: barra superior, modal com confetes/fogos nativos e troféus."""
 from __future__ import annotations
 
-import base64
+import asyncio
 import math
 from typing import Callable
 
@@ -10,88 +10,6 @@ import flet as ft
 from tomo import theme as T
 from tomo.components.ui import big_button, border, card, chip, duo_icon, hard_shadow, mascot, pad, txt
 from tomo.models.user import User
-
-_FIT = getattr(ft, "BoxFit", None) or getattr(ft, "ImageFit")
-
-
-def _celebracao_svg() -> str:
-    """Gera animação SVG com fogos de artifício estourando e confetes caindo."""
-    partes: list[str] = [
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 310 340">',
-    ]
-
-    # 1. Fogos de artifício (3 explosões radiais no topo)
-    fogos = [
-        (58, 66, "#FFCA28", "#FF7043", "0s", "1.6s"),
-        (252, 58, "#EC407A", "#29B6F6", "0.35s", "1.75s"),
-        (155, 38, "#43A047", "#AB47BC", "0.7s", "1.65s"),
-        (92, 118, "#29B6F6", "#FFCA28", "1.05s", "1.8s"),
-        (222, 114, "#FF7043", "#66BB6A", "0.5s", "1.7s"),
-    ]
-    for cx, cy, cor1, cor2, begin, dur in fogos:
-        raios: list[str] = []
-        for idx in range(12):
-            ang = math.radians(idx * 30)
-            x1, y1 = math.cos(ang) * 7, math.sin(ang) * 7
-            x2, y2 = math.cos(ang) * 26, math.sin(ang) * 26
-            px, py = math.cos(ang) * 33, math.sin(ang) * 33
-            cor = cor1 if idx % 2 == 0 else cor2
-            raios.append(
-                f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" '
-                f'stroke="{cor}" stroke-width="3" stroke-linecap="round"/>'
-            )
-            raios.append(
-                f'<circle cx="{px:.1f}" cy="{py:.1f}" r="2.6" fill="{cor}"/>'
-            )
-
-        partes.append(
-            f'<g transform="translate({cx},{cy})">'
-            f'<g>'
-            f'<circle cx="0" cy="0" r="5" fill="{cor1}"/>'
-            f'{"".join(raios)}'
-            f'<animateTransform attributeName="transform" type="scale" '
-            f'values="0.15;1.15;1.35" keyTimes="0;0.7;1" dur="{dur}" begin="{begin}" repeatCount="indefinite"/>'
-            f'<animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.15;0.72;1" '
-            f'dur="{dur}" begin="{begin}" repeatCount="indefinite"/>'
-            f'</g>'
-            f'</g>'
-        )
-
-    # 2. Confetes coloridos caindo e girando
-    cores_confete = ["#43A047", "#FFCA28", "#29B6F6", "#F06292", "#FF7043", "#AB47BC", "#66BB6A"]
-    for i in range(28):
-        x = 12 + ((i * 37) % 286)
-        cor = cores_confete[i % len(cores_confete)]
-        dur_c = f"{2.1 + (i % 5) * 0.35:.2f}s"
-        begin_c = f"-{(i * 0.29) % 2.4:.2f}s"
-        drift = 14 if i % 2 == 0 else -14
-        rot_dir = 360 if i % 2 == 0 else -360
-
-        if i % 3 == 0:
-            forma = f'<rect x="-4" y="-2.5" width="8" height="5" rx="1.5" fill="{cor}"/>'
-        elif i % 3 == 1:
-            forma = f'<circle cx="0" cy="0" r="3.5" fill="{cor}"/>'
-        else:
-            forma = f'<polygon points="0,-4.5 4,0 0,4.5 -4,0" fill="{cor}"/>'
-
-        partes.append(
-            f'<g>'
-            f'<g>'
-            f'{forma}'
-            f'<animateTransform attributeName="transform" type="rotate" '
-            f'from="0 0 0" to="{rot_dir} 0 0" dur="{1.2 + (i % 4) * 0.3:.2f}s" repeatCount="indefinite"/>'
-            f'</g>'
-            f'<animateTransform attributeName="transform" type="translate" '
-            f'values="{x},-12; {x + drift},170; {x - drift // 2},355" '
-            f'dur="{dur_c}" begin="{begin_c}" repeatCount="indefinite"/>'
-            f'<animate attributeName="opacity" values="0.95;0.95;0" keyTimes="0;0.85;1" '
-            f'dur="{dur_c}" begin="{begin_c}" repeatCount="indefinite"/>'
-            f'</g>'
-        )
-
-    partes.append("</svg>")
-    b64 = base64.b64encode("".join(partes).encode("utf-8")).decode("ascii")
-    return f"data:image/svg+xml;base64,{b64}"
 
 
 def barra_duolingo(
@@ -187,12 +105,61 @@ def mostrar_tela_recompensa(
     if not page:
         return
 
+    ativo = {"rodando": True}
+
     def fechar(e=None):
+        ativo["rodando"] = False
         if hasattr(page, "pop_dialog"):
             page.pop_dialog()
         else:
             dialog.open = False
             page.update()
+
+    cores = ["#43A047", "#FFCA28", "#29B6F6", "#F06292", "#FF7043", "#AB47BC"]
+    fogos_centros = [(56, 62), (248, 56), (152, 36)]
+    particulas_fogo: list[tuple[ft.Container, float, float, float, float]] = []
+
+    for f_idx, (cx, cy) in enumerate(fogos_centros):
+        for r_idx in range(8):
+            ang = math.radians(r_idx * 45)
+            dx = math.cos(ang) * 34
+            dy = math.sin(ang) * 34
+            cor = cores[(f_idx + r_idx) % len(cores)]
+            p = ft.Container(
+                width=7,
+                height=7,
+                border_radius=4,
+                bgcolor=cor,
+                left=cx,
+                top=cy,
+                opacity=0.0,
+                scale=0.3,
+                animate_position=ft.Animation(650, ft.AnimationCurve.EASE_OUT),
+                animate_opacity=ft.Animation(650, ft.AnimationCurve.EASE_OUT),
+                animate_scale=ft.Animation(650, ft.AnimationCurve.EASE_OUT),
+            )
+            particulas_fogo.append((p, cx, cy, dx, dy))
+
+    confetes: list[tuple[ft.Container, float, float, float]] = []
+    for i in range(20):
+        x0 = 14 + ((i * 39) % 280)
+        y0 = -10 - (i % 4) * 18
+        y1 = 270 + (i % 5) * 14
+        drift = 18 if i % 2 == 0 else -18
+        c = ft.Container(
+            width=8 if i % 2 == 0 else 6,
+            height=5 if i % 2 == 0 else 6,
+            border_radius=2 if i % 2 == 0 else 4,
+            bgcolor=cores[i % len(cores)],
+            left=x0,
+            top=y0,
+            opacity=0.95,
+            rotate=ft.Rotate(angle=(i % 6) * 0.5),
+            animate_position=ft.Animation(1100 + (i % 4) * 180, ft.AnimationCurve.EASE_IN_OUT),
+            animate_opacity=ft.Animation(1100, ft.AnimationCurve.EASE_IN),
+        )
+        confetes.append((c, x0, y0, y1 + drift * 0))
+        confetes[-1] = (c, x0, y0, y1)
 
     conteudo = ft.Column(
         [
@@ -218,7 +185,8 @@ def mostrar_tela_recompensa(
 
     painel = ft.Stack(
         controls=[
-            ft.Image(src=_celebracao_svg(), width=310, height=340, fit=_FIT.COVER),
+            *[p for p, _, _, _, _ in particulas_fogo],
+            *[c for c, _, _, _ in confetes],
             ft.Container(
                 content=conteudo,
                 width=310,
@@ -227,6 +195,7 @@ def mostrar_tela_recompensa(
             ),
         ],
         width=310,
+        height=345,
     )
 
     dialog = ft.AlertDialog(
@@ -241,6 +210,34 @@ def mostrar_tela_recompensa(
         page.dialog = dialog
         dialog.open = True
         page.update()
+
+    async def _animar():
+        try:
+            for _ in range(3):
+                if not ativo["rodando"]:
+                    break
+                for p, cx, cy, _, _ in particulas_fogo:
+                    p.left, p.top, p.opacity, p.scale = cx, cy, 1.0, 0.3
+                for idx, (c, x0, y0, _) in enumerate(confetes):
+                    c.left, c.top, c.opacity = x0, y0, 0.95
+                painel.update()
+
+                await asyncio.sleep(0.06)
+                if not ativo["rodando"]:
+                    break
+
+                for p, cx, cy, dx, dy in particulas_fogo:
+                    p.left, p.top, p.opacity, p.scale = cx + dx, cy + dy, 0.0, 1.25
+                for idx, (c, x0, _, y1) in enumerate(confetes):
+                    drift = 16 if idx % 2 == 0 else -16
+                    c.left, c.top, c.opacity = x0 + drift, y1, 0.1
+                painel.update()
+
+                await asyncio.sleep(1.15)
+        except Exception:
+            pass
+
+    page.run_task(_animar)
 
 
 def _lista_trofeus(total_doses: int, streak_days: int, total_exames: int = 0):
